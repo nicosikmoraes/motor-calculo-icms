@@ -6,7 +6,7 @@
 | [#52](https://github.com/nicosikmoraes/motor-calculo-icms/issues/52) | US10 — Entrar no sistema | [spec](052-entrar-no-sistema/spec.md) | [plano](052-entrar-no-sistema/plan.md) | implementada |
 | [#53](https://github.com/nicosikmoraes/motor-calculo-icms/issues/53) | US11 — Quem pode o quê | [spec](053-quem-pode-o-que/spec.md) | [plano](053-quem-pode-o-que/plan.md) | implementada |
 | [#57](https://github.com/nicosikmoraes/motor-calculo-icms/issues/57) | US12 — Gerenciar rascunhos de doação | [spec](057-rascunhos-de-doacao/spec.md) | [plano](057-rascunhos-de-doacao/plan.md) | implementada |
-| [#60](https://github.com/nicosikmoraes/motor-calculo-icms/issues/60) | US13 — Pagar doação por cartão com Mercado Pago | [spec](060-pagar-doacao-mercado-pago/spec.md) | [plano](060-pagar-doacao-mercado-pago/plan.md) | rascunho |
+| [#60](https://github.com/nicosikmoraes/motor-calculo-icms/issues/60) | US13 — Pagar doação por cartão com Mercado Pago | [spec](060-pagar-doacao-mercado-pago/spec.md) | [plano](060-pagar-doacao-mercado-pago/plan.md) | aprovada |
 
 ## Atividade 09 — recorte e origem
 

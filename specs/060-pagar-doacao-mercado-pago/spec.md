@@ -1,12 +1,13 @@
 ---
 issue: 60
-status: rascunho
+status: aprovada
 ---
 
 # US13 — Pagar doação por cartão com Mercado Pago
 
 [Issue #60](https://github.com/nicosikmoraes/motor-calculo-icms/issues/60).
-Atividade 14, requisitos ID20 e ID21. Reaproveita pedidos e tentativas da
+Atividade 14, requisitos ID20 e ID21. Aprovada pelo autor no chat em 26/11/2026.
+Reaproveita pedidos e tentativas da
 [US09](../012-fazer-doacao-stripe/spec.md) e a autenticação e propriedade da
 [US10](../052-entrar-no-sistema/spec.md) e da [US11](../053-quem-pode-o-que/spec.md).
 
