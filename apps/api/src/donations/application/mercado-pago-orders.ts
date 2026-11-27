@@ -2,9 +2,11 @@ import type { DonationOrderQueries } from '../ports/donation-order-queries.js';
 import type { MercadoPagoOrderRepository } from '../ports/mercado-pago-order-repository.js';
 import { DonationCreationError } from './donation-creation.error.js';
 import { donationServiceUnavailable, findOwnedDonation, hashDonationIntent, toDonationOrderView } from './donation-order.js';
+import type { MercadoPagoCharges } from './mercado-pago-charges.js';
 
 export class MercadoPagoOrders {
-  constructor(private readonly repository: MercadoPagoOrderRepository, private readonly queries: DonationOrderQueries) {}
+  constructor(private readonly repository: MercadoPagoOrderRepository, private readonly queries: DonationOrderQueries,
+    private readonly charges: Pick<MercadoPagoCharges, 'recover'>) {}
 
   listOptions() {
     return this.repository.listActiveOptions();
@@ -23,7 +25,10 @@ export class MercadoPagoOrders {
 
   async inspect(ownerId: string, orderId: string, intent: unknown) {
     const intentKeyHash = hashDonationIntent(intent);
-    return intentKeyHash ? this.inspectOrder(ownerId, orderId, intentKeyHash) : null;
+    if (!intentKeyHash) return null;
+    const order = await findOwnedDonation(this.queries, ownerId, orderId, intentKeyHash);
+    if (!order) return null;
+    return await this.charges.recover(order) ? this.inspectOrder(ownerId, orderId, intentKeyHash) : toDonationOrderView(order);
   }
 
   private async inspectOrder(ownerId: string, orderId: string, intentKeyHash: string) {

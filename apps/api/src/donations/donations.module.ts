@@ -4,6 +4,7 @@ import { PrismaClient } from '../generated/prisma/client.js';
 import { CreateDonation } from './application/create-donation.js';
 import { HandlePaymentEvent } from './application/handle-payment-event.js';
 import { InspectDonation } from './application/inspect-donation.js';
+import { MercadoPagoCharges } from './application/mercado-pago-charges.js';
 import { MercadoPagoOrders } from './application/mercado-pago-orders.js';
 import { RetryDonation } from './application/retry-donation.js';
 import { AdminDonationsController } from '../http/controllers/donations/admin-donations.controller.js';
@@ -11,12 +12,15 @@ import { DonationOptionsController } from '../http/controllers/donations/donatio
 import { DonationOrdersController } from '../http/controllers/donations/donation-orders.controller.js';
 import { StripeWebhookController } from '../http/controllers/donations/stripe-webhook.controller.js';
 import { DonationsReturnController } from '../http/controllers/donations/donations-return.controller.js';
+import { MercadoPagoConfigurationController } from '../http/controllers/donations/mercado-pago-configuration.controller.js';
 import { PrismaDonationCreationRepository } from './adapters/prisma/donation-creation-repository.js';
 import { PrismaDonationRepository } from './adapters/prisma/prisma-donation-repository.js';
 import { PrismaMercadoPagoOrderRepository } from './adapters/prisma/prisma-mercado-pago-order-repository.js';
+import { PrismaMercadoPagoPaymentRepository } from './adapters/prisma/prisma-mercado-pago-payment-repository.js';
 import { PrismaAdminDonationsQuery } from './adapters/prisma/queries/prisma-admin-donations-query.js';
 import { PrismaDonationOrderQueries } from './adapters/prisma/queries/prisma-donation-order-queries.js';
 import { ADMIN_DONATIONS_QUERY } from './ports/admin-donations-query.js';
+import { readMercadoPagoSandbox } from './adapters/mercado-pago/mercado-pago-sandbox.js';
 import { StripeCheckoutAdapter } from './adapters/stripe/stripe-checkout.adapter.js';
 import { StripeWebhookAdapter } from './adapters/stripe/stripe-webhook.adapter.js';
 import { createStripeClient, readStripeTestKey } from './adapters/stripe/stripe-client.js';
@@ -40,14 +44,19 @@ function readCheckoutConfiguration(config: ConfigService) {
 }
 
 @Module({
-  controllers: [DonationOrdersController, DonationOptionsController, StripeWebhookController, DonationsReturnController, AdminDonationsController],
+  controllers: [DonationOrdersController, DonationOptionsController, StripeWebhookController, DonationsReturnController,
+    AdminDonationsController, MercadoPagoConfigurationController],
   providers: [
     { provide: DONATION_CREATION_REPOSITORY, inject: [PrismaClient],
       useFactory: (prisma: PrismaClient) => new PrismaDonationCreationRepository(prisma) },
     { provide: ADMIN_DONATIONS_QUERY, inject: [PrismaClient], useFactory: (prisma: PrismaClient) => new PrismaAdminDonationsQuery(prisma) },
     { provide: DONATION_ORDER_QUERIES, inject: [PrismaClient], useFactory: (prisma: PrismaClient) => new PrismaDonationOrderQueries(prisma) },
-    { provide: MercadoPagoOrders, inject: [PrismaClient], useFactory: (prisma: PrismaClient) =>
-      new MercadoPagoOrders(new PrismaMercadoPagoOrderRepository(prisma), new PrismaDonationOrderQueries(prisma, 'mercado_pago')) },
+    { provide: MercadoPagoOrders, inject: [PrismaClient, MercadoPagoCharges],
+      useFactory: (prisma: PrismaClient, charges: MercadoPagoCharges) =>
+        new MercadoPagoOrders(new PrismaMercadoPagoOrderRepository(prisma), new PrismaDonationOrderQueries(prisma, 'mercado_pago'), charges) },
+    { provide: MercadoPagoCharges, inject: [PrismaClient, ConfigService],
+      useFactory: (prisma: PrismaClient, config: ConfigService) => new MercadoPagoCharges(
+        new PrismaMercadoPagoPaymentRepository(prisma), new PrismaDonationOrderQueries(prisma, 'mercado_pago'), readMercadoPagoSandbox(config)) },
     { provide: DONATION_REPOSITORY, inject: [PrismaClient],
       useFactory: (prisma: PrismaClient) => new PrismaDonationRepository(prisma) },
     { provide: STRIPE_CLIENT, inject: [ConfigService], useFactory: (config: ConfigService) =>

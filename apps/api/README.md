@@ -54,6 +54,8 @@ para consultar as rotas e os formatos de entrada e resposta.
 | `GET /donation-options` | Autenticado | Lista as opções de apoio ativas em BRL. |
 | `POST /donation-orders/mercadopago` | Autenticado | Cria pedido pendente com o valor da opção de apoio. |
 | `GET /donation-orders/mercadopago/:id` | Dono | Consulta o pedido Mercado Pago pelo ID e pela chave de intenção. |
+| `GET /payments/mercadopago/configuration` | Autenticado | Fornece a Public Key de sandbox. |
+| `POST /donation-orders/:id/card-attempts` | Dono | Abre ou retoma uma tentativa de cartão pelo Mercado Pago. |
 | `POST /donation-orders` | Autenticado | Cria pedido e abre o checkout Stripe. |
 | `GET /donation-orders/current` | Dono | Consulta o pedido Stripe pela chave de intenção. |
 | `GET /donation-orders/:id` | Dono | Consulta o pedido Stripe pelo ID e pela chave de intenção. |
@@ -74,6 +76,21 @@ cabeçalho `X-Donation-Intent`. A API copia o valor da opção ativa no
 PostgreSQL. Repetir a mesma intenção e a mesma opção devolve o pedido
 existente, com seu valor original. Envie a mesma intenção e o JWT do dono
 na consulta pelo ID.
+
+Configure a Public Key e o Access Token `TEST-` da mesma aplicação do
+Mercado Pago em `apps/api/.env`. A tentativa recebe os cabeçalhos
+`X-Donation-Intent` e `Idempotency-Key` e os campos `token`,
+`payment_method_id`, `issuer_id` quando aplicável e `identification` com
+`type: "CPF"` e `number` com 11 dígitos. A API fixa uma parcela, obtém o
+e-mail da conta e usa o valor gravado no pedido.
+
+`200` devolve o pedido com o resultado conhecido. `202` indica que a
+tentativa ainda está em verificação. Nessa situação, consultar o pedido
+permite recuperar uma cobrança cuja resposta se perdeu. Uma segunda operação
+recebe `409` enquanto houver tentativa aberta. O mesmo envio pode ser repetido
+por até dez minutos, com os mesmos dados e a mesma `Idempotency-Key`. Depois
+disso, a recuperação é feita por consulta ao gateway. O servidor guarda
+somente identificadores, estado e uma impressão HMAC da operação de envio.
 
 ## Desenvolvimento
 

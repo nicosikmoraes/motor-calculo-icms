@@ -20,9 +20,13 @@ export function hashDonationIntent(intent: unknown): string | null {
   return createHash('sha256').update(intent).digest('hex');
 }
 
+export function isDonationId(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
 export async function findOwnedDonation(queries: Pick<DonationOrderQueries, 'getAuthorizedDonation'>,
   ownerId: string, orderId: string, intentHash: string): Promise<OwnedDonationOrder | null> {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(orderId)) return null;
+  if (!isDonationId(orderId)) return null;
   try {
     return await queries.getAuthorizedDonation(orderId, intentHash, ownerId);
   } catch {

@@ -4,12 +4,15 @@ import type { Request, Response } from 'express';
 import { CreateDonation } from '../../../donations/application/create-donation.js';
 import { DonationCreationError } from '../../../donations/application/donation-creation.error.js';
 import { InspectDonation } from '../../../donations/application/inspect-donation.js';
+import { MercadoPagoCharges } from '../../../donations/application/mercado-pago-charges.js';
 import { MercadoPagoOrders } from '../../../donations/application/mercado-pago-orders.js';
 import { DonationIntentTakenError, DonationOperationConflictError, DonationOwnerNotFoundError } from '../../../donations/ports/donation-creation-repository.js';
+import { CardAttemptBlockedError } from '../../../donations/ports/mercado-pago-payment-repository.js';
 import type { AuthenticatedUser } from '../../../auth/guard/authenticated-user.js';
 import { CurrentUser } from '../../decorators/current-user.decorator.js';
 import { RetryDonation } from '../../../donations/application/retry-donation.js';
 import { ApiErrorEnvelopeDoc } from '../../dto/api-error.response.js';
+import { CardAttemptRequest } from '../../dto/donations/card-attempt.request.js';
 import { CreateDonationRequestDoc } from '../../dto/donations/create-donation-request.doc.js';
 import { CreateMercadoPagoOrderRequest } from '../../dto/donations/create-mercado-pago-order.request.js';
 import { DonationOrderEnvelopeDoc } from '../../dto/donations/donation-order.response.js';
@@ -47,6 +50,7 @@ export class DonationOrdersController {
     private readonly inspectDonation: InspectDonation,
     private readonly retryDonation: RetryDonation,
     private readonly mercadoPagoOrders: MercadoPagoOrders,
+    private readonly mercadoPagoCharges: MercadoPagoCharges,
   ) {}
 
   @Post('mercadopago')
@@ -79,6 +83,31 @@ export class DonationOrdersController {
   getMercadoPago(@CurrentUser() caller: AuthenticatedUser, @Param('id') id: string,
     @Req() request: Request, @Res({ passthrough: true }) response: Response) {
     return this.respond(response, () => this.mercadoPagoOrders.inspect(caller.sub, id, request.header('X-Donation-Intent')));
+  }
+
+  @Post(':id/card-attempts')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Cria ou retoma uma tentativa de cartão Mercado Pago em sandbox' })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @intentHeader
+  @operationHeader
+  @ApiResponse({ status: 200, description: 'Estado confirmado do pedido e da tentativa', type: DonationOrderEnvelopeDoc })
+  @ApiResponse({ status: 400, description: 'Dados do formulário inválidos', type: ApiErrorEnvelopeDoc })
+  @ApiResponse({ status: 409, description: 'Operação divergente ou pedido com pagamento aberto ou concluído', type: ApiErrorEnvelopeDoc })
+  @ApiResponse({ status: 422, description: 'Identidade da operação ausente ou inválida', type: ApiErrorEnvelopeDoc })
+  @notFound
+  @uncertain
+  @unavailable
+  createCardAttempt(@CurrentUser() caller: AuthenticatedUser, @Param('id') id: string, @Req() request: Request,
+    @Body() body: CardAttemptRequest, @Res({ passthrough: true }) response: Response) {
+    return this.respond(response, async () => {
+      const result = await this.mercadoPagoCharges.charge(caller.sub, id, request.header('X-Donation-Intent'),
+        request.header('Idempotency-Key'), { token: body.token, payment_method_id: body.payment_method_id,
+          issuer_id: body.issuer_id ?? undefined, identification: body.identification });
+      if (!result) return null;
+      if (result.inFlight) response.status(HttpStatus.ACCEPTED);
+      return result.order;
+    });
   }
 
   @Get('current')
@@ -163,7 +192,7 @@ export class DonationOrdersController {
 
   private failure(error: unknown): never {
     if (error instanceof DonationOrderNotFoundError || error instanceof DonationOptionNotFoundError) throw error;
-    if (error instanceof DonationOperationConflictError) throw new DonationOperationReusedError(error.message);
+    if (error instanceof DonationOperationConflictError || error instanceof CardAttemptBlockedError) throw new DonationOperationReusedError(error.message);
     // Sem dados do pedido existente: dizer de quem é ou quanto vale vazaria o pedido de outra pessoa.
     if (error instanceof DonationIntentTakenError) throw new DonationOperationReusedError(error.message);
     if (error instanceof DonationOwnerNotFoundError) throw new UnauthorizedException('Não autenticado');

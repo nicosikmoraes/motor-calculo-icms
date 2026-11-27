@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 import { Pool } from 'pg';
 import request from 'supertest';
 import { AppModule } from '../../src/app.module.js';
+import { PrismaMercadoPagoPaymentRepository } from '../../src/donations/adapters/prisma/prisma-mercado-pago-payment-repository.js';
 import { PrismaClient } from '../../src/generated/prisma/client.js';
 import { authorization, testToken } from '../support/auth.js';
 import { createDbUser, deleteDbUsers } from '../support/db-users.js';
@@ -210,5 +211,69 @@ describe('Cobranças Mercado Pago via HTTP e PostgreSQL', () => {
       const { rows } = await pool.query('SELECT mercado_pago_id FROM payments WHERE order_id = $1', [order.orderId]);
       expect(rows).toEqual([{ mercado_pago_id: null }]);
     }
+  });
+
+  it('bloqueia reenvio fora da janela de segurança da operação', async () => {
+    const order = await newOrder();
+    const operation = randomUUID();
+    transport.mockRejectedValueOnce(new Error('timeout'));
+    await charge(order, operation).expect(202);
+    await pool.query("UPDATE payments SET first_sent_at = first_sent_at - INTERVAL '11 minutes' WHERE order_id = $1", [order.orderId]);
+    await charge(order, operation).expect(202);
+    await charge(order).expect(409);
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it('libera nova tentativa por cartão inválido na primeira chamada, mas não após perda de resposta', async () => {
+    const invalidCard = () => Response.json({ cause: [{ code: 2006, description: card.token }] }, { status: 400 });
+    const order = await newOrder();
+    transport.mockResolvedValueOnce(invalidCard());
+    const invalid = await charge(order).expect(200);
+    expect(invalid.body.data).toMatchObject({ status: 'pendente', attempts: [{ status: 'falha_na_criacao', reason: 'CARTAO_INVALIDO' }] });
+    expect(JSON.stringify(invalid.body)).not.toContain(card.token);
+
+    const operation = randomUUID();
+    transport.mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce(Response.json({ results: [], paging: { total: 0 } }))
+      .mockResolvedValueOnce(invalidCard());
+    await charge(order, operation).expect(202);
+    await charge(order, operation).expect(202);
+    await charge(order).expect(409);
+  });
+
+  it('aplica confirmação e estorno uma vez e ignora estados atrasados na mesma tentativa', async () => {
+    const order = await newOrder();
+    transport.mockImplementationOnce(async (_url, init) => Response.json(providerResponse(
+      JSON.parse(String(init?.body)), 'pending', 60141008,
+    )));
+    const pending = await charge(order).expect(200);
+    const paymentId = pending.body.data.attempts[0].paymentId as string;
+    const repository = new PrismaMercadoPagoPaymentRepository(app.get(PrismaClient));
+    const approved = { id: '60141008', orderId: order.orderId, paymentId, status: 'approved', amountInCents: '2500',
+      refundedInCents: null, currency: 'BRL', liveMode: false };
+    await expect(Promise.all([repository.applyPayment(approved, 'gateway'), repository.applyPayment(approved, 'webhook')]))
+      .resolves.toEqual([true, true]);
+    await repository.applyPayment({ ...approved, status: 'in_process' }, 'gateway');
+    await repository.applyPayment({ ...approved, status: 'refunded', refundedInCents: '1000' }, 'webhook');
+    expect((await inspect(order).expect(200)).body.data.status).toBe('pago');
+
+    const refunded = { ...approved, status: 'refunded', refundedInCents: '2500' };
+    await Promise.all([repository.applyPayment(refunded, 'gateway'), repository.applyPayment(refunded, 'webhook')]);
+    await repository.applyPayment(approved, 'gateway');
+    const { body } = await inspect(order).expect(200);
+    expect(body.data).toMatchObject({ status: 'estornado', attempts: [{ paymentId, status: 'estornada' }] });
+    expect(body.data.events.map((event: { status: string }) => event.status).sort()).toEqual(['em_analise', 'estornada', 'paga']);
+  });
+
+  it('impede que duas tentativas usem o mesmo ID do gateway', async () => {
+    const first = await newOrder();
+    const second = await newOrder();
+    transport.mockImplementation(async (_url, init) => Response.json(providerResponse(
+      JSON.parse(String(init?.body)), 'approved', 60141009,
+    )));
+    const results = await Promise.all([charge(first), charge(second)]);
+    expect(results.map((result) => result.status).sort()).toEqual([200, 202]);
+    const { rows } = await pool.query('SELECT status FROM payments WHERE mercado_pago_id = $1', ['60141009']);
+    expect(rows).toEqual([{ status: 'paga' }]);
   });
 });

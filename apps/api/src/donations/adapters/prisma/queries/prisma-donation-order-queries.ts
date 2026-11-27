@@ -24,7 +24,8 @@ export class PrismaDonationOrderQueries implements DonationOrderQueries {
     const attempts = await this.prisma.$queryRaw<OwnedDonationOrder['attempts']>`
       SELECT id::text AS "paymentId", status::text AS status, reason, checkout_session_id AS "checkoutSessionId",
         checkout_url AS "checkoutUrl", payment_intent_id AS "paymentIntentId", stripe_idempotency_key AS "stripeIdempotencyKey",
-        first_sent_at AS "firstSentAt", checkout_parameters AS "checkoutParameters", op.operation_key AS "operationKeyHash"
+        first_sent_at AS "firstSentAt", p.updated_at AS "updatedAt",
+        checkout_parameters AS "checkoutParameters", op.operation_key AS "operationKeyHash"
       FROM payments p LEFT JOIN donation_operations op ON op.payment_id = p.id
       WHERE p.order_id = ${orderId}::uuid ORDER BY p.created_at DESC, p.id DESC
     `;

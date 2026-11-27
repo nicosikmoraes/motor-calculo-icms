@@ -57,6 +57,18 @@ com uma tentativa paga. Os identificadores e os estados foram preservados.
   pagamento, do pedido e do histórico na mesma transação. A recusa libera a
   próxima tentativa e o estorno integral encerra o pedido.
 
+A implementação abre uma janela local de dez minutos para reenvio idêntico.
+Quando a tentativa anterior tem resultado incerto, pesquisa pela referência
+do pedido e confere os metadados da tentativa. Uma correspondência única é
+consultada pelo ID do gateway antes de aplicar qualquer transição. Se houver
+dúvida sobre a associação, o pedido segue em verificação. Depois da janela, a
+recuperação continua pela consulta, sem um novo envio da cobrança.
+
+Os seis cenários iniciais falharam antes da implementação (`0f239c9`). A
+suíte passou com dez cenários HTTP e de persistência usando transporte
+simulado. Ela cobre também unicidade do ID externo, recuperação de timeout,
+transição concorrente para pago, estorno integral e estados atrasados.
+
 ## 4. Receber webhook assinado · CA6 a CA10
 
 - Testar primeiro a rota HTTP com um manifesto assinado pelo teste via HMAC.

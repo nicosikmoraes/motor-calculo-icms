@@ -1,0 +1,30 @@
+export interface CardAttemptInput {
+  token: string;
+  payment_method_id: string;
+  issuer_id?: string;
+  identification: { type: 'CPF'; number: string };
+}
+
+export interface MercadoPagoAttemptReference {
+  orderId: string;
+  paymentId: string;
+  firstSentAt: Date;
+}
+
+export interface MercadoPagoPayment {
+  id: string;
+  orderId: string;
+  paymentId: string;
+  status: string;
+  amountInCents: string;
+  refundedInCents: string | null;
+  currency: string;
+  liveMode: boolean;
+}
+
+export interface MercadoPagoGateway {
+  charge(input: CardAttemptInput & { orderId: string; paymentId: string; amount: string; email: string }): Promise<
+    { kind: 'payment'; payment: MercadoPagoPayment } | { kind: 'invalid-card' }
+  >;
+  findPayment(reference: MercadoPagoAttemptReference): Promise<MercadoPagoPayment | null>;
+}

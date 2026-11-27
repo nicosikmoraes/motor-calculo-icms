@@ -20,6 +20,8 @@ enum DonationProvider {
 enum DonationOrderStatus {
   pendente
   pago
+  em_analise
+  estornado
 }
 
 enum PaymentStatus {
@@ -29,6 +31,8 @@ enum PaymentStatus {
   falha_na_criacao
   indeterminada
   paga
+  em_analise
+  estornada
 }
 
 enum PaymentEventOrigin {
@@ -78,7 +82,8 @@ model Payment {
   checkoutSessionId    String?             @unique @map("checkout_session_id")
   checkoutUrl          String?             @map("checkout_url")
   paymentIntentId      String?             @unique @map("payment_intent_id")
-  stripeIdempotencyKey String              @unique @map("stripe_idempotency_key")
+  stripeIdempotencyKey String?             @unique @map("stripe_idempotency_key")
+  mercadoPagoId        String?             @unique @map("mercado_pago_id")
   firstSentAt          DateTime?           @map("first_sent_at") @db.Timestamp(3)
   checkoutParameters Json? @map("checkout_parameters") @db.JsonB
   reason               String?

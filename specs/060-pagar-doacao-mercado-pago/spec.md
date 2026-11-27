@@ -51,8 +51,10 @@ ContabiliNico para acompanhar o resultado da cobrança no próprio aplicativo.
 | `pendente` | `approved` da tentativa correspondente | `pago` |
 | `pendente` | `pending` ou `in_process` | `em_analise` |
 | `pendente` | `rejected` | `pendente`, com tentativa recusada |
+| `pendente` | `cancelled` da tentativa ativa | `pendente`, com tentativa expirada |
 | `em_analise` | `approved` da tentativa correspondente | `pago` |
 | `em_analise` | `rejected` da tentativa ativa | `pendente`, com tentativa recusada |
+| `em_analise` | `cancelled` da tentativa ativa | `pendente`, com tentativa expirada |
 | `pago` | `refunded` integral do pagamento que confirmou o pedido | `estornado` |
 
 Uma resposta da cobrança recebida pelo servidor ou a consulta autenticada
