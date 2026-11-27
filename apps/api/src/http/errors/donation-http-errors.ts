@@ -7,6 +7,12 @@ export class DonationOrderNotFoundError extends HttpException {
   }
 }
 
+export class DonationOptionNotFoundError extends HttpException {
+  constructor() {
+    super({ message: 'Opção de apoio indisponível' }, HttpStatus.NOT_FOUND);
+  }
+}
+
 /** A mesma `Idempotency-Key` foi reaproveitada com outro valor ou outra operação. */
 export class DonationOperationReusedError extends HttpException {
   constructor(message: string) {

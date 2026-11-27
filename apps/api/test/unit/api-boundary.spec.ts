@@ -81,6 +81,7 @@ describe('Fronteira entre o desktop fiscal e a API', () => {
       'model DonationDraft',
       'model DonationOpeningReservation',
       'model DonationOperation',
+      'model DonationOption',
       'model DonationOrder',
       'model Payment',
       'model PaymentEvent',

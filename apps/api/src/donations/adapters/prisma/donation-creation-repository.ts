@@ -8,10 +8,10 @@ export class PrismaDonationCreationRepository implements DonationCreationReposit
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${input.intentKeyHash}))`;
       // Regra de dono (US11): a chave de intenção só serve a quem criou o pedido. Pedido antigo, sem dono, não é de ninguém.
-      const holder = await tx.$queryRaw<Array<{ ownerId: string | null }>>`
-        SELECT user_id::text AS "ownerId" FROM donation_orders WHERE intent_key_hash = ${input.intentKeyHash}
+      const [holder] = await tx.$queryRaw<Array<{ ownerId: string | null; provider: string }>>`
+        SELECT user_id::text AS "ownerId", provider::text FROM donation_orders WHERE intent_key_hash = ${input.intentKeyHash}
       `;
-      if (holder[0] && holder[0].ownerId !== input.ownerId) throw new DonationIntentTakenError();
+      if (holder && (holder.ownerId !== input.ownerId || holder.provider !== 'stripe')) throw new DonationIntentTakenError();
       // O token não consulta o banco: confira aqui que o dono ainda existe, em vez de deixar a FK virar um 503 genérico.
       const ownerExists = await tx.$queryRaw<Array<{ found: number }>>`SELECT 1 AS found FROM users WHERE id = ${input.ownerId}::uuid`;
       if (!ownerExists.length) throw new DonationOwnerNotFoundError();
@@ -126,7 +126,7 @@ export class PrismaDonationCreationRepository implements DonationCreationReposit
       const [order] = await tx.$queryRaw<Array<{ orderId: string; amount: string; currency: 'BRL'; status: string }>>`
         SELECT id::text AS "orderId", amount::text AS amount, currency::text AS currency, status::text AS status
         FROM donation_orders WHERE id = ${input.orderId}::uuid AND intent_key_hash = ${input.intentKeyHash}
-          AND user_id = ${input.ownerId}::uuid
+          AND user_id = ${input.ownerId}::uuid AND provider = 'stripe'
       `;
       if (!order || order.status !== 'pendente' || await tx.donationOpeningReservation.findUnique({ where: { orderId: input.orderId } })) return null;
       const [latest] = await tx.$queryRaw<Array<{ id: string; status: string; reason: string | null; params: { amountInCents: string; currency: 'brl'; successUrl: string; cancelUrl: string } | null }>>`

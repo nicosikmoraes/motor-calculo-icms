@@ -21,19 +21,26 @@ Base verificada da `main`: `d52fa51`. Branch de trabalho:
 
 - Testar primeiro criação pelo ID da opção, cópia do valor exato, opção
   desabilitada, propriedade e leitura de um pedido criado antes da migration.
-- Acrescentar as opções de apoio e identificar o provedor nos pedidos. Manter
-  `DonationOrder`, `Payment`, `DonationOperation` e `PaymentEvent` como base.
-  Preservar IDs, operações e restrições do Stripe. Acrescentar a restrição
-  de unicidade para o identificador do Mercado Pago e a trava durável de
-  uma tentativa ativa por pedido.
-- Propor `GET /donation-options`, `POST /donation-orders/mercadopago`,
-  `GET /payments/mercadopago/configuration` e
-  `POST /donation-orders/:id/card-attempts`. Reusar a consulta do pedido,
-  o guard global, o contrato de propriedade e o envelope HTTP da API.
-  Documentar entradas, saídas e erros no Swagger.
+- Acrescentar as opções de apoio e identificar o provedor nos pedidos. A
+  migration preserva IDs, operações e restrições do Stripe. Manter valor,
+  moeda, gateway e opção imutáveis depois da criação.
+- Expor `GET /donation-options`, `POST /donation-orders/mercadopago` e
+  `GET /donation-orders/mercadopago/:id`. Reusar a consulta do pedido com
+  filtro por gateway, o guard global, a chave de intenção, o contrato de
+  propriedade e o envelope HTTP da API. Documentar as rotas no Swagger.
+
+Validação da etapa: os seis testes HTTP com PostgreSQL falharam antes da
+implementação (`e60a51b`) e passaram após a migration. A migration também foi
+testada sobre dois pedidos Stripe inseridos com o schema anterior, um deles
+com uma tentativa paga. Os identificadores e os estados foram preservados.
 
 ## 3. Cobrar e conciliar o resultado · CA1, CA4, CA5, CA6, CA9, CA10
 
+- Expor `GET /payments/mercadopago/configuration` e
+  `POST /donation-orders/:id/card-attempts`.
+- Reusar `Payment`, `DonationOperation` e `PaymentEvent`. Acrescentar a
+  restrição de unicidade do identificador do Mercado Pago e a trava durável
+  de uma tentativa ativa por pedido.
 - Testar primeiro aprovação, recusa, análise, repetição concorrente e perda
   da resposta do gateway. Exercitar a mesma operação em requisições separadas
   com PostgreSQL real e substituir somente o adaptador do provedor.

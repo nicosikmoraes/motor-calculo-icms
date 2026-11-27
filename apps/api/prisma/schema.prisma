@@ -12,6 +12,11 @@ enum DonationCurrency {
   BRL
 }
 
+enum DonationProvider {
+  stripe
+  mercado_pago
+}
+
 enum DonationOrderStatus {
   pendente
   pago
@@ -39,6 +44,9 @@ model DonationOrder {
   // PostgreSQL NUMERIC without typmod; exact text writes use the Prisma adapter's SQL boundary.
   amount        Unsupported("numeric")
   currency      DonationCurrency    @default(BRL)
+  provider      DonationProvider    @default(stripe)
+  optionId      String?             @map("option_id") @db.Uuid
+  option        DonationOption?     @relation(fields: [optionId], references: [id], onDelete: Restrict)
   status        DonationOrderStatus @default(pendente)
   createdAt     DateTime            @default(dbgenerated("timezone('UTC'::text, CURRENT_TIMESTAMP)")) @map("created_at") @db.Timestamp(3)
   updatedAt     DateTime            @default(dbgenerated("timezone('UTC'::text, CURRENT_TIMESTAMP)")) @updatedAt @map("updated_at") @db.Timestamp(3)
@@ -49,7 +57,18 @@ model DonationOrder {
   payments      Payment[]
 
   @@index([userId])
+  @@index([optionId])
   @@map("donation_orders")
+}
+
+model DonationOption {
+  id       String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  amount   Decimal          @db.Decimal(12, 2)
+  currency DonationCurrency @default(BRL)
+  active   Boolean          @default(true)
+  orders   DonationOrder[]
+
+  @@map("donation_options")
 }
 
 model Payment {

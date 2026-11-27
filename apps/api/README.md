@@ -3,8 +3,8 @@
 As regras para organizar e ampliar o código estão no
 [guia de arquitetura do repositório](../../docs/arquitetura-do-codigo.md).
 
-API NestJS para contas de apoiador e doações pelo Stripe. A aplicação fiscal
-usa seu próprio banco local.
+API NestJS para contas de apoiador, doações pelo Stripe e pedidos do Mercado
+Pago. A aplicação fiscal usa seu próprio banco local.
 
 ## Onde encontrar o código
 
@@ -51,10 +51,13 @@ para consultar as rotas e os formatos de entrada e resposta.
 | `GET /donation-drafts/:id` | Dono | Consulta um rascunho. |
 | `PATCH /donation-drafts/:id` | Dono | Atualiza o valor de um rascunho. |
 | `DELETE /donation-drafts/:id` | Dono | Exclui um rascunho e retorna 204 sem corpo. |
-| `POST /donation-orders` | Autenticado | Cria pedido e abre o checkout. |
-| `GET /donation-orders/current` | Dono | Consulta o pedido pela chave de intenção. |
-| `GET /donation-orders/:id` | Dono | Consulta o pedido pelo ID e pela chave de intenção. |
-| `POST /donation-orders/:id/attempts` | Dono | Retoma ou abre outra tentativa de pagamento. |
+| `GET /donation-options` | Autenticado | Lista as opções de apoio ativas em BRL. |
+| `POST /donation-orders/mercadopago` | Autenticado | Cria pedido pendente com o valor da opção de apoio. |
+| `GET /donation-orders/mercadopago/:id` | Dono | Consulta o pedido Mercado Pago pelo ID e pela chave de intenção. |
+| `POST /donation-orders` | Autenticado | Cria pedido e abre o checkout Stripe. |
+| `GET /donation-orders/current` | Dono | Consulta o pedido Stripe pela chave de intenção. |
+| `GET /donation-orders/:id` | Dono | Consulta o pedido Stripe pelo ID e pela chave de intenção. |
+| `POST /donation-orders/:id/attempts` | Dono | Retoma ou abre outra tentativa de pagamento Stripe. |
 | `GET /admin/donation-orders` | Administrador | Lista doações para usuários com papel `ADMIN`. |
 | `POST /webhooks/stripe` | Stripe, com assinatura | Recebe eventos do gateway. |
 | `GET /donations/return` | Público | Exibe em HTML o retorno do checkout. |
@@ -65,6 +68,12 @@ administrador. A consulta de saúde em `GET /` verifica apenas o processo HTTP.
 Criação e edição de rascunhos recebem apenas `{ "amount": "25.00" }`. O
 valor é uma string decimal com duas casas, em BRL. Um rascunho de outra
 conta responde 404. O fluxo de pagamento usa as rotas de pedidos.
+
+Para criar um pedido Mercado Pago, envie `{ "optionId": "<uuid>" }` com o
+cabeçalho `X-Donation-Intent`. A API copia o valor da opção ativa no
+PostgreSQL. Repetir a mesma intenção e a mesma opção devolve o pedido
+existente, com seu valor original. Envie a mesma intenção e o JWT do dono
+na consulta pelo ID.
 
 ## Desenvolvimento
 
