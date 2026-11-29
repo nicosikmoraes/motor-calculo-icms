@@ -1,4 +1,5 @@
 import type { PrismaClient } from '../../../generated/prisma/client.js';
+import { decimalToCents } from '../../domain/donation-amount.js';
 import type {
   DonationOpeningReservation,
   DonationOperationId,
@@ -21,7 +22,7 @@ export class PrismaDonationRepository implements DonationRepository {
           AND (linked.order_id <> o.id OR linked.id <> p.id)) AS "sessionLinkedElsewhere"
       FROM donation_orders o
       JOIN payments p ON p.order_id = o.id
-      WHERE o.id = ${orderId}::uuid AND p.id = ${paymentId}::uuid
+      WHERE o.id = ${orderId}::uuid AND p.id = ${paymentId}::uuid AND o.provider = 'stripe'
       LIMIT 1
     `;
     const row = rows[0];
@@ -152,11 +153,4 @@ export class PrismaDonationRepository implements DonationRepository {
       return true;
     });
   }
-}
-
-function decimalToCents(amount: string): string | null {
-  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(amount);
-  if (!match) return null;
-  const whole = match[1].replace(/^0+(?=\d)/, '');
-  return `${whole}${(match[2] ?? '').padEnd(2, '0')}`.replace(/^0+(?=\d)/, '');
 }

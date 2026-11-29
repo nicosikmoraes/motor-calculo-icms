@@ -34,7 +34,7 @@ export function startDesktop(runtimeDirectory: string, icon: string): void {
       await registerIpcRoutes(() => {
         const window = windows.current()
         if (window && !window.isDestroyed()) window.webContents.send(IPC_CHANNELS.AUTH_SESSION_EXPIRED)
-      })
+      }, { runtimeDirectory, parent: windows.current })
       windows.open()
       initialized = true
     } catch (error) {

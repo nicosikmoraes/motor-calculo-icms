@@ -10,9 +10,10 @@ export interface OwnedDonationOrder {
     checkoutSessionId: string | null;
     checkoutUrl: string | null;
     paymentIntentId: string | null;
-    stripeIdempotencyKey: string;
+    stripeIdempotencyKey: string | null;
     operationKeyHash: string | null;
     firstSentAt: Date | null;
+    updatedAt: Date;
     checkoutParameters: { amountInCents: string; currency: 'brl'; successUrl: string; cancelUrl: string } | null;
   }>;
   events: Array<{ paymentId: string; status: string | null; reason: string | null; occurredAt: Date }>;

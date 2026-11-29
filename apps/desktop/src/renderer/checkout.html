@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <!--
+      Página isolada do pagamento (US13). Só ela fala com o Mercado Pago, e só com os domínios dele.
+      O número do cartão é digitado em iframes do gateway; esta página recebe apenas o token.
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self';
+      script-src 'self' https://sdk.mercadopago.com https://*.mercadopago.com https://*.mlstatic.com;
+      connect-src 'self' https://*.mercadopago.com https://*.mercadolibre.com https://*.mercadolivre.com https://*.mlstatic.com;
+      frame-src https://*.mercadopago.com https://*.mercadolibre.com https://*.mercadolivre.com;
+      img-src 'self' data: https://*.mercadopago.com https://*.mercadolibre.com https://*.mlstatic.com;
+      style-src 'self' 'unsafe-inline' https://*.mlstatic.com https://*.mercadopago.com;
+      font-src 'self' data: https://*.mlstatic.com;
+      object-src 'none'; base-uri 'none'; form-action 'none'" />
+    <title>Pagar com cartão — ContabiliNico</title>
+    <link rel="stylesheet" href="./checkout/checkout.css" />
+  </head>
+  <body>
+    <main class="checkout">
+      <p class="eyebrow">Apoio ao projeto · ambiente de testes</p>
+      <h1>Pagar com cartão</h1>
+      <p class="amount">Valor da doação: <strong id="amount">…</strong></p>
+      <p class="note">O cartão é digitado no formulário do Mercado Pago. O ContabiliNico não vê nem guarda o número do cartão.</p>
+      <div id="card-brick"></div>
+      <p id="status" class="status" role="status" hidden></p>
+      <button id="close" class="button" type="button" hidden>Fechar</button>
+    </main>
+    <script src="https://sdk.mercadopago.com/js/v2"></script>
+    <script type="module" src="./checkout/checkout.ts"></script>
+  </body>
+</html>

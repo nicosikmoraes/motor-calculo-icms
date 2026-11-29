@@ -77,20 +77,21 @@ export class RetryDonation {
       if (!conclusivelyRejectedBeforeSession) {
         // A PaymentIntent refusal does not prove that Checkout stopped accepting payment.
         // Only the same operation may replay the durable original request/key within a safe window.
+        const stripeIdempotencyKey = latest.stripeIdempotencyKey;
         const replayable = priorOperation?.paymentId === latest.paymentId
           && ['indeterminada', 'pendente', 'recusada'].includes(latest.status)
           && latest.firstSentAt !== null
           && Date.now() - latest.firstSentAt.getTime() < 24 * 60 * 60 * 1000
-          && latest.checkoutParameters !== null;
+          && latest.checkoutParameters !== null && stripeIdempotencyKey !== null;
         if (!replayable) throw new DonationCreationError('result_uncertain', { message: blockedMessage });
         try {
           const parameters = latest.checkoutParameters!;
           const session = await this.gateway.createCheckout({ amountInCents: parameters.amountInCents, currency: 'brl', orderId,
-            paymentId: latest.paymentId, idempotencyKey: latest.stripeIdempotencyKey,
+            paymentId: latest.paymentId, idempotencyKey: stripeIdempotencyKey,
             successUrl: parameters.successUrl, cancelUrl: parameters.cancelUrl });
           if (!session.url) throw new Error('Checkout sem URL');
           await this.repository.recordCheckout({ isNew: false, orderId, paymentId: latest.paymentId, amount: donation.amount,
-            currency: 'BRL', amountInCents: parameters.amountInCents, stripeIdempotencyKey: latest.stripeIdempotencyKey,
+            currency: 'BRL', amountInCents: parameters.amountInCents, stripeIdempotencyKey,
             firstSentAt: latest.firstSentAt!, successUrl: parameters.successUrl, cancelUrl: parameters.cancelUrl,
             checkoutSessionId: session.id, paymentIntentId: session.paymentIntentId, checkoutUrl: session.url, status: 'pendente' });
           return { orderId, paymentId: latest.paymentId, amount: donation.amount, currency: 'BRL', status: 'pendente',

@@ -12,9 +12,16 @@ enum DonationCurrency {
   BRL
 }
 
+enum DonationProvider {
+  stripe
+  mercado_pago
+}
+
 enum DonationOrderStatus {
   pendente
   pago
+  em_analise
+  estornado
 }
 
 enum PaymentStatus {
@@ -24,6 +31,8 @@ enum PaymentStatus {
   falha_na_criacao
   indeterminada
   paga
+  em_analise
+  estornada
 }
 
 enum PaymentEventOrigin {
@@ -39,6 +48,9 @@ model DonationOrder {
   // PostgreSQL NUMERIC without typmod; exact text writes use the Prisma adapter's SQL boundary.
   amount        Unsupported("numeric")
   currency      DonationCurrency    @default(BRL)
+  provider      DonationProvider    @default(stripe)
+  optionId      String?             @map("option_id") @db.Uuid
+  option        DonationOption?     @relation(fields: [optionId], references: [id], onDelete: Restrict)
   status        DonationOrderStatus @default(pendente)
   createdAt     DateTime            @default(dbgenerated("timezone('UTC'::text, CURRENT_TIMESTAMP)")) @map("created_at") @db.Timestamp(3)
   updatedAt     DateTime            @default(dbgenerated("timezone('UTC'::text, CURRENT_TIMESTAMP)")) @updatedAt @map("updated_at") @db.Timestamp(3)
@@ -49,7 +61,18 @@ model DonationOrder {
   payments      Payment[]
 
   @@index([userId])
+  @@index([optionId])
   @@map("donation_orders")
+}
+
+model DonationOption {
+  id       String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  amount   Decimal          @db.Decimal(12, 2)
+  currency DonationCurrency @default(BRL)
+  active   Boolean          @default(true)
+  orders   DonationOrder[]
+
+  @@map("donation_options")
 }
 
 model Payment {
@@ -59,7 +82,8 @@ model Payment {
   checkoutSessionId    String?             @unique @map("checkout_session_id")
   checkoutUrl          String?             @map("checkout_url")
   paymentIntentId      String?             @unique @map("payment_intent_id")
-  stripeIdempotencyKey String              @unique @map("stripe_idempotency_key")
+  stripeIdempotencyKey String?             @unique @map("stripe_idempotency_key")
+  mercadoPagoId        String?             @unique @map("mercado_pago_id")
   firstSentAt          DateTime?           @map("first_sent_at") @db.Timestamp(3)
   checkoutParameters Json? @map("checkout_parameters") @db.JsonB
   reason               String?

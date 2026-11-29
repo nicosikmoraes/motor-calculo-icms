@@ -58,6 +58,23 @@ SQLite do aplicativo não é montado nem acessado por esse container.
 
 Detalhes e adaptações acadêmicas: [Atividade 08](atividade-08.md).
 
+## Mercado Pago em sandbox (US13)
+
+1. Em [Suas integrações](https://www.mercadopago.com.br/developers), crie uma
+   aplicação com **Checkout Transparente** e a API de **Pagamentos**.
+2. Em `apps/api/.env`, preencha `PAGAMENTO_PUBLIC_KEY` e
+   `PAGAMENTO_ACCESS_TOKEN` com as credenciais **de teste** (`TEST-…`), do mesmo
+   par, e `PAGAMENTO_WEBHOOK_SECRET` com a assinatura secreta do webhook.
+   Compare chaves só pelo começo e pelo fim; nunca as cole em chat, issue ou print.
+3. Suba a API (`pnpm dev:api`) e um túnel para ela, por exemplo `ngrok http 3000`.
+4. Em **Webhooks → Configurar notificações**, no modo de teste, informe
+   `https://<endereço-do-túnel>/webhooks/mercadopago`, marque só **Pagamentos**
+   e salve sem gerar outra assinatura. **Simular notificação** com um `data.id`
+   qualquer deve passar da assinatura (qualquer resposta diferente de `401`).
+5. No aplicativo, entre com uma conta cujo e-mail **não** seja o da conta do
+   Mercado Pago e pague com um [cartão de teste](https://www.mercadopago.com.br/developers/pt/docs/checkout-api/integration-test/test-cards):
+   o titular `APRO` aprova, `OTHE` recusa e `CONT` fica em análise (CPF `12345678909`).
+
 ## Exportação Excel
 
 `createExcelWorkbook(report)` e `generateExcelReport(report)` exportam o modelo

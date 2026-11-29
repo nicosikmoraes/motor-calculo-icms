@@ -15,6 +15,10 @@ export const IPC_CHANNELS = {
   GET_CURRENT_DONATION: 'donations:get-current',
   CREATE_DONATION: 'donations:create',
   RETRY_DONATION: 'donations:retry',
+  LIST_DONATION_OPTIONS: 'donations:list-options',
+  START_CARD_DONATION: 'donations:start-card',
+  GET_CARD_DONATION: 'donations:get-card',
+  OPEN_CARD_CHECKOUT: 'donations:open-card-checkout',
   AUTH_REGISTER: 'auth:register',
   AUTH_SIGN_IN: 'auth:sign-in',
   AUTH_SIGN_OUT: 'auth:sign-out',
@@ -137,6 +141,50 @@ export interface DonationOrderSummary {
   checkoutUrl?: string | null
   attempts?: readonly DonationAttemptSummary[]
   events?: readonly { status?: string | null; reason?: string | null; occurredAt?: string }[]
+}
+
+/** Opção de apoio cadastrada na API (US13). A tela escolhe a opção; o valor nunca sai dela. */
+export interface DonationOption {
+  id: string
+  amount: string
+  currency: 'BRL'
+}
+
+/** Campos que o Card Payment Brick devolve e que a API usa para cobrar. Sem valor: quem decide é o servidor. */
+export interface CardCheckoutSubmission {
+  token: string
+  payment_method_id: string
+  issuer_id?: string
+  identification: { type: 'CPF'; number: string }
+}
+
+/** O que a janela isolada do checkout recebe para montar o formulário. */
+export interface CardCheckoutContext {
+  publicKey: string
+  email: string
+  /** Só para exibir no formulário; a cobrança usa o valor gravado no pedido. */
+  amount: string
+}
+
+export type CardCheckoutState = 'pago' | 'em_analise' | 'recusado' | 'verificando'
+
+export interface CardCheckoutResult {
+  state: CardCheckoutState
+  message: string
+  /** true quando não cabe outro envio nesta janela (pago ou em análise). */
+  done: boolean
+}
+
+/** Canais exclusivos da janela de checkout: só respondem à própria janela, nunca à janela principal. */
+export const CHECKOUT_CHANNELS = {
+  CONTEXT: 'checkout:context',
+  SUBMIT: 'checkout:submit',
+} as const
+
+export interface CheckoutApi {
+  context(): Promise<CardCheckoutContext>
+  submit(card: CardCheckoutSubmission): Promise<CardCheckoutResult>
+  close(): void
 }
 
 export interface CreateDonationInput {
@@ -1011,6 +1059,11 @@ export interface DesktopApi {
   createDonation(input: CreateDonationInput): Promise<DonationOrderSummary | DonationInputError>
   retryDonation(input: { orderId: string; intent: string; operation: string }): Promise<DonationOrderSummary>
   openDonationCheckout(url: string): Promise<void>
+  listDonationOptions(): Promise<readonly DonationOption[]>
+  startCardDonation(input: { intent: string; optionId: string }): Promise<DonationOrderSummary>
+  getCardDonation(input: { orderId: string; intent: string }): Promise<DonationOrderSummary | null>
+  /** Abre a janela isolada do checkout e resolve, ao fechá-la, com a situação atual do pedido. */
+  openCardCheckout(input: { orderId: string; intent: string }): Promise<DonationOrderSummary | null>
   listDocumentConflicts(): Promise<readonly DocumentConflictSummary[]>
   saveConflictResolution(input: SaveConflictResolutionInput): Promise<DocumentConflictSummary>
   listDocumentReviews(): Promise<readonly DocumentReviewSummary[]>

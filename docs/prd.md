@@ -1,8 +1,8 @@
 # Product Requirements Document (PRD)
 
 **Projeto:** ContabiliNico
-**Versão:** 0.5.0 — papéis e dono do pedido (US11)
-**Última atualização:** 18/11/2026
+**Versão:** 0.6.0 — pagamento por cartão (US13) entregue
+**Última atualização:** 29/11/2026
 
 > Este documento apresenta o que o produto faz em formato acadêmico. As regras
 > fiscais completas continuam em [Regras de negócio](regras-de-negocio.md), sem
@@ -291,6 +291,19 @@ A história cobre o CRUD na API. Veja os
 [critérios de aceite](../specs/057-rascunhos-de-doacao/spec.md) e a
 [Issue #57](https://github.com/nicosikmoraes/motor-calculo-icms/issues/57).
 
+<a id="us13"></a>
+### US13 — Pagar doação por cartão com Mercado Pago · `Must Have` · `L` · Status: `🟢 Live`
+
+**Como** apoiador autenticado, **eu quero** pagar uma doação com cartão no
+checkout do ContabiliNico **para** acompanhar a confirmação no próprio
+aplicativo.
+
+A pessoa escolhe uma opção de apoio e digita o cartão no formulário do
+Mercado Pago, em sandbox. O valor vem do banco; o estado do pedido só muda
+pelo que o gateway disse ao servidor (resposta da cobrança ou webhook
+assinado). Veja os [critérios de aceite](../specs/060-pagar-doacao-mercado-pago/spec.md)
+e a [Issue #60](https://github.com/nicosikmoraes/motor-calculo-icms/issues/60).
+
 ## 5. Regras de Negócio Consolidadas
 
 | ID | Regra |
@@ -317,6 +330,8 @@ A história cobre o CRUD na API. Veja os
 | RN-041 | Toda rota da API exige token, exceto as declaradas públicas; o login não revela se um e-mail está cadastrado. |
 | RN-042 | Cada pedido de doação tem no máximo um dono, definido pelo servidor a partir do token; só o dono o consulta ou retoma, e só o administrador lista todos. |
 | RN-043 | Cada rascunho de doação pertence a uma conta. Só o dono pode listar, consultar, editar ou excluir seus rascunhos. |
+| RN-044 | O valor cobrado é o gravado no pedido a partir da opção de apoio; nenhum valor enviado pela tela é usado. |
+| RN-045 | O estado de um pedido pago por cartão só muda pela resposta da cobrança ou pela consulta ao gateway depois de um webhook com assinatura válida; transições para trás são recusadas. |
 
 O catálogo fiscal RN-001 a RN-035 está em
 [Regras de negócio detalhadas](regras-de-negocio.md). RN-036 a RN-039 resumem
@@ -372,6 +387,7 @@ a cobertura do código desktop preexistente.
 - **US09 → Issue #12 → Jornada 3 → Apoiar o projeto:** `donation_orders`, `payments`; recusa, tentativa e confirmação são estados distintos.
 - **US10 → Issue #52 → Jornada 3 → Entrar antes de apoiar:** `users`; token JWT no processo main do desktop.
 - **US11 → Issue #53 → Jornada 3 e Doações recebidas:** `donation_orders.user_id` (1:N com `users`); 403 na lista do administrador.
+- **US13 → Issue #60 → Jornada 3 → Apoiar o projeto:** `donation_options`, `payments.mercado_pago_id`; webhook assinado e checkout em janela isolada.
 
 Protótipo: [ContabiliNico — cinco telas](https://contabilinico-prototipo.balmygrove128.chatgpt.site).
 US04 e a política completa de campos complementares continuam exigindo decisão
@@ -386,3 +402,4 @@ fiscal. A tela demonstra a interação esperada, não prova uma implementação.
 | 11/10/2026 | 0.3.0 | Revisão da rastreabilidade; âncoras estáveis por história; glossário de cadastros e doações; RN-036 a RN-039 explicitam US09; vínculo do protótipo às jornadas |
 | 17/11/2026 | 0.4.0 | US10 (Entrar no sistema) entregue e US11 registrada; contas e papéis na API de doações; atores Apoiador e Administrador; RN-040 e RN-041 |
 | 18/11/2026 | 0.5.0 | US11 (Quem pode o quê) entregue: 403 por papel, regra de dono e menu por papel; RN-042 |
+| 29/11/2026 | 0.6.0 | US13 (Pagar doação por cartão com Mercado Pago) entregue: checkout em sandbox, webhook assinado e máquina de estados; RN-044 e RN-045 |

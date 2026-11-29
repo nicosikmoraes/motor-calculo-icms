@@ -28,6 +28,7 @@ describe('PostgreSQL da API', () => {
       'donation_drafts',
       'donation_opening_reservations',
       'donation_operations',
+      'donation_options',
       'donation_orders',
       'payment_events',
       'payments',

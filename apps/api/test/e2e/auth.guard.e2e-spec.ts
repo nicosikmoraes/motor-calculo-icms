@@ -17,6 +17,7 @@ const PUBLIC_ROUTES = [
   'GET /donations/return',
   'POST /auth/login',
   'POST /auth/register',
+  'POST /webhooks/mercadopago',
   'POST /webhooks/stripe',
 ];
 
@@ -140,7 +141,9 @@ describe('Tranca global da API', () => {
     for (const { method, path } of routes) {
       const url = path.replace(/:[^/]+/g, randomUUID());
       const response = await (http() as any)[method.toLowerCase()](url).send({});
-      if (response.status !== 401) openWithoutToken.push(`${method} ${path}`);
+      // Fechada é a rota que o AuthGuard barrou. Um 401 de assinatura (webhook) vem da rota pública, não do Guard.
+      const closedByGuard = response.status === 401 && response.body?.error?.message === 'Não autenticado';
+      if (!closedByGuard) openWithoutToken.push(`${method} ${path}`);
     }
     expect(openWithoutToken.sort()).toEqual(PUBLIC_ROUTES);
   });
