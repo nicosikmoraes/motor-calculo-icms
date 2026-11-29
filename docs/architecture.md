@@ -3,9 +3,9 @@
 > Para a estrutura atual do código e regras para novas alterações, consulte o
 > [Guia de arquitetura do código](arquitetura-do-codigo.md).
 
-**Versão:** 0.6.0 — papéis e dono do pedido
+**Versão:** 0.7.0 — pagamento por cartão com Mercado Pago
 
-**Última atualização:** 18/11/2026
+**Última atualização:** 29/11/2026
 
 Este documento liga o vocabulário do [PRD](prd.md), as [jornadas](user-flows.md)
 e o modelo de dados existente. A aplicação desktop continua processando XMLs,
@@ -503,6 +503,121 @@ aparecem na lista do administrador.
 | Papel no token | O papel viaja no token: rebaixar um ADMIN só vale quando o token dele expira (até 2 h). Consultar o banco a cada requisição daria efeito imediato, mas devolveria à API a dependência do banco em toda chamada; para este projeto, a validade curta resolve. |
 | Menu | O desktop recebe `{ email, role }` e só mostra "Doações recebidas" para ADMIN. Esconder é conveniência; quem protege é o `RolesGuard`. Um 403 na tela mostra a mensagem de permissão e não derruba a sessão. |
 
+### Pagamento por cartão com Mercado Pago (US13)
+
+O pagamento acontece em parte fora do ContabiliNico: a pessoa digita o cartão
+num formulário do gateway (Card Payment Brick, Checkout Transparente, sandbox),
+o gateway cobra, e o servidor fica sabendo do resultado por ele.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant T as Tela de apoio
+    participant J as Janela do checkout
+    participant M as Processo main
+    participant A as API
+    participant G as Mercado Pago
+    T->>M: opção escolhida (só o id)
+    M->>A: POST /donation-orders/mercadopago (optionId)
+    A-->>M: pedido pendente, valor copiado da opção no banco
+    M->>J: abre a janela isolada (Public Key, e-mail, valor só para exibir)
+    J->>G: cartão digitado nos iframes do gateway
+    G-->>J: token de uso único
+    J->>M: token, bandeira, emissor, CPF (sem valor)
+    M->>A: POST /donation-orders/:id/card-attempts (Idempotency-Key)
+    A->>G: POST /v1/payments (valor do pedido, X-Idempotency-Key = id da tentativa)
+    G-->>A: approved / rejected / in_process (prova 1)
+    G->>A: POST /webhooks/mercadopago assinado (prova 2)
+    A->>G: GET /v1/payments/{id assinado}
+    G-->>A: status, valor, moeda, external_reference
+```
+
+**Quem decide que o pedido foi pago: o servidor, ouvindo o gateway.** Só dois
+canais mudam o estado, e os dois são conversas servidor a servidor: a resposta
+da cobrança (pedida pela API, com o Access Token) e a consulta
+`GET /v1/payments/{id}` feita depois de um webhook com assinatura válida. A
+tela e a janela do checkout nunca informam estado: elas mostram o que a API
+respondeu. Um "aprovado" forjado no desktop ou no navegador não chega ao banco.
+
+**O valor vem do banco.** A tela escolhe uma opção pelo id; a API copia valor e
+moeda da opção para o pedido na criação, e a cobrança usa o valor gravado. O
+`transaction_amount` que o Brick devolve é descartado em três pontos: no preload
+do checkout, na sessão de checkout do processo main e no DTO da API.
+
+#### Máquina de estados
+
+| Estado do pedido | Resultado confirmado pelo gateway | Próximo estado | Tentativa |
+| --- | --- | --- | --- |
+| `pendente` | `approved` | `pago` | `paga` |
+| `pendente` | `pending` ou `in_process` | `em_analise` | `em_analise` |
+| `pendente` | `rejected` | `pendente` | `recusada`; libera nova tentativa |
+| `pendente` | `cancelled` | `pendente` | `expirada`; libera nova tentativa |
+| `em_analise` | `approved` | `pago` | `paga` |
+| `em_analise` | `rejected` ou `cancelled` | `pendente` | `recusada` ou `expirada` |
+| `pago` | `refunded` integral do pagamento que confirmou | `estornado` | `estornada` |
+
+Transições **proibidas** (a notícia é aceita e não muda nada):
+
+- `pago` ou `estornado` → qualquer estado anterior. Uma notificação de análise
+  ou de recusa que chega atrasada não regride o pedido.
+- `pago` → `pago`: a mesma confirmação pela resposta e pelo webhook, ou dois
+  webhooks iguais, gravam uma única transição.
+- Estado vindo de uma tentativa que não é a ativa do pedido (por exemplo, a
+  recusa atrasada de uma tentativa anterior).
+- Pagamento cujo `external_reference`, tentativa nos metadados, valor, moeda
+  ou ambiente (`live_mode`) não batem com o pedido.
+- Estorno parcial, ou estado do gateway fora da tabela: é ignorado e não muda
+  o pedido nem a tentativa (ainda não há registro próprio para conciliação).
+
+Resultado incerto (timeout na cobrança) deixa a tentativa `indeterminada` e
+bloqueia outra cobrança até a conciliação, que consulta o gateway pela
+referência do pedido.
+
+#### Idempotência, dos dois lados
+
+| Lado | Repetição | Garantia |
+| --- | --- | --- |
+| Servidor → gateway | A API repete a cobrança (clique duplo, timeout) | `X-Idempotency-Key` = id da tentativa, criada no banco antes da chamada. A mesma operação do desktop (`Idempotency-Key`) reusa a tentativa; o gateway devolve o resultado da primeira cobrança em vez de cobrar de novo. Uma nova tentativa (outro cartão, depois de recusa) recebe outra chave. |
+| Gateway → servidor | A mesma notícia chega pela resposta e pelo webhook, ou o webhook chega repetido ou simultâneo | `payments.mercado_pago_id` com restrição de unicidade; a transição é uma atualização condicional (`WHERE status = <anterior>`) dentro de uma transação com o pedido bloqueado (`FOR NO KEY UPDATE`). Os efeitos (estado do pedido, liberação da reserva, histórico) só acontecem quando a atualização mudou uma linha, ou seja, numa transição permitida. |
+
+#### Webhook
+
+- `POST /webhooks/mercadopago` é `@Public()`: o gateway não tem conta nem token.
+  "Público" quer dizer "não exige login"; a tranca é a assinatura.
+- A assinatura é conferida antes de tudo, com o `WebhookSignatureValidator`
+  oficial do SDK `mercadopago` (HMAC-SHA256 do manifesto
+  `id:[data.id];request-id:[x-request-id];ts:[ts];`, comparação em tempo
+  constante), com o segredo `PAGAMENTO_WEBHOOK_SECRET`. O `data.id` vem da
+  query string. Sem assinatura, de outro segredo ou de outro id: `401`, sem
+  consultar o gateway e sem tocar no banco.
+- Sem `toleranceSeconds`: o SDK trata o `ts` em segundos e o Mercado Pago o
+  documenta em milissegundos; errar a unidade recusaria notificações legítimas.
+  Uma notificação regravada só provoca uma nova consulta ao gateway, cujo
+  resultado é a fonte de verdade.
+- Falha ao consultar o gateway ou ao gravar responde `503`, para o gateway
+  reenviar. Tudo o mais responde `200`, inclusive repetição e notícia sem efeito.
+
+#### Desktop
+
+O formulário do cartão roda numa janela própria (`checkout.html`), e não na
+janela principal, porque ela carrega o SDK de `sdk.mercadopago.com`:
+
+- preload exclusivo com três funções (contexto, envio, fechar), sem a ponte
+  fiscal; os canais `checkout:*` só respondem à janela que os abriu;
+- sessão do Electron separada, sandbox, sem popups nem navegação, e uma CSP
+  que libera só os domínios do Mercado Pago;
+- o processo main guarda o JWT, gera a chave de operação e trava o clique
+  duplo; a janela recebe só a Public Key (que pode ir ao navegador), o e-mail
+  da conta e o valor para exibir;
+- o preload do checkout importa só tipos de `@motor/contracts`: um import em
+  tempo de execução faria o build separar código compartilhado num chunk, que
+  um preload com sandbox não carrega, e o app abriria em branco.
+
+Chaves: `PAGAMENTO_PUBLIC_KEY` e `PAGAMENTO_ACCESS_TOKEN` (de teste, `TEST-`,
+do mesmo par) e `PAGAMENTO_WEBHOOK_SECRET` ficam no `.env` da API, fora do
+Git; o `.env.example` tem só os nomes e o CI usa um segredo de webhook
+descartável.
+
 ### Como as regras aparecem nos dados
 
 - RN-003 e RN-032: `includedInTotals` e `exclusionReason` impedem que uma nota pendente entre silenciosamente no resumo definitivo.
@@ -527,3 +642,4 @@ modelo fiscal detalhado e suas restrições permanecem em
 | :--- | :--- | :--- |
 | 17/11/2026 | 0.5.0 | Contas e autenticação na API (US10): `users`, JWT de 2 h, Guard global, rotas públicas explícitas e token guardado no processo main do desktop |
 | 18/11/2026 | 0.6.0 | Papéis e dono do pedido (US11): `RolesGuard` depois do `AuthGuard`, comparação exata de papel, `donation_orders.user_id` (1:N), 404 para pedido de outra pessoa e menu por papel |
+| 29/11/2026 | 0.7.0 | Pagamento por cartão com Mercado Pago (US13): máquina de estados com transições proibidas, quem decide o status, idempotência dos dois lados, webhook assinado e checkout em janela isolada |

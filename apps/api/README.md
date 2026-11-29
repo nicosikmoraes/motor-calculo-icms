@@ -62,6 +62,7 @@ para consultar as rotas e os formatos de entrada e resposta.
 | `POST /donation-orders/:id/attempts` | Dono | Retoma ou abre outra tentativa de pagamento Stripe. |
 | `GET /admin/donation-orders` | Administrador | Lista doações para usuários com papel `ADMIN`. |
 | `POST /webhooks/stripe` | Stripe, com assinatura | Recebe eventos do gateway. |
+| `POST /webhooks/mercadopago` | Mercado Pago, com assinatura | Confere `x-signature` e consulta o pagamento pelo `data.id` assinado. |
 | `GET /donations/return` | Público | Exibe em HTML o retorno do checkout. |
 
 Envie `Authorization: Bearer <token>` nas rotas autenticadas, de dono e de
@@ -91,6 +92,13 @@ recebe `409` enquanto houver tentativa aberta. O mesmo envio pode ser repetido
 por até dez minutos, com os mesmos dados e a mesma `Idempotency-Key`. Depois
 disso, a recuperação é feita por consulta ao gateway. O servidor guarda
 somente identificadores, estado e uma impressão HMAC da operação de envio.
+
+O webhook `POST /webhooks/mercadopago?data.id=<id>&type=payment` não exige
+login e exige assinatura: `x-signature` e `x-request-id` são conferidos com
+`PAGAMENTO_WEBHOOK_SECRET` pelo validador oficial do SDK `mercadopago`. Sem
+assinatura válida, responde `401` sem consultar nada. Com ela, a API consulta
+o pagamento no gateway e aplica o resultado pela mesma rotina da cobrança.
+Repetições não duplicam nada; falha temporária responde `503`.
 
 ## Desenvolvimento
 

@@ -83,6 +83,12 @@ transição concorrente para pago, estorno integral e estados atrasados.
   aplicada. Em falha transitória de consulta ou persistência, devolver erro
   que permita a reentrega pelo gateway.
 
+Implementado em `efa4073`: sete cenários HTTP com PostgreSQL e notificações
+assinadas pelo teste (inválida, repetida e simultânea, divergente, atrasada,
+estorno, gateway fora do ar, outro tipo). O validador oficial do SDK é usado sem
+`toleranceSeconds`, porque o SDK trata o `ts` em segundos e o Mercado Pago o
+documenta em milissegundos.
+
 ## 5. Concluir a jornada em Apoiar o ContabiliNico · CA2 a CA6
 
 - Mostrar as opções de apoio e o valor do pedido. Montar e desmontar o Brick
@@ -90,6 +96,14 @@ transição concorrente para pago, estorno integral e estados atrasados.
   submissões simultâneas.
 - Exibir recusa com ação de nova tentativa, resultado em análise com consulta
   de status e confirmação paga. Validar a retomada do pedido ao voltar à tela.
+
+Implementado em `628f23b` e `215e4ad`, junto com a etapa 1: janela isolada
+`checkout.html` com preload próprio, sessão separada e CSP dos domínios do
+Mercado Pago; o processo main trava o clique duplo e controla a chave de
+operação; a tela de apoio lista as opções e mostra a situação vinda da API.
+Ao rodar o app, um import em tempo de execução no preload do checkout fez o
+build separar um chunk que o preload com sandbox não carrega; o preload agora
+importa só tipos, com teste. Falta ver o Brick renderizando com a Public Key.
 
 ## 6. CI, demonstração e fechamento · CA1 a CA11
 
