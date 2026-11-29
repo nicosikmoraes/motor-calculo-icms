@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { CHECKOUT_CHANNELS, type CardCheckoutContext, type CardCheckoutResult, type CheckoutApi } from '@motor/contracts'
+import type { CardCheckoutContext, CardCheckoutResult, CheckoutApi } from '@motor/contracts'
+
+// Só tipos de @motor/contracts aqui. Um import em tempo de execução faria o build separar o código
+// compartilhado com o preload principal num chunk, e preload com sandbox não carrega arquivos relativos:
+// o app inteiro abriria em branco. Os nomes batem com CHECKOUT_CHANNELS (o teste do preload confere).
+const CHECKOUT_CHANNELS = { CONTEXT: 'checkout:context', SUBMIT: 'checkout:submit' } as const
 
 /**
  * Preload exclusivo da janela de checkout. Ela carrega o script do Mercado Pago, então não recebe

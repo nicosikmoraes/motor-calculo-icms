@@ -1,20 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import type { DonationInputError, DonationOrderSummary } from '@motor/contracts'
-import { createDonation, loadCurrentDonation, openDonationCheckout, retryDonation, startNewDonationIntent } from '../../services/donations'
+import type { DonationOrderSummary } from '@motor/contracts'
+import { loadCurrentDonation, openDonationCheckout, retryDonation, startNewDonationIntent } from '../../services/donations'
+import CardDonationPanel from './CardDonationPanel.vue'
 import { useAuthStore } from '../../stores/auth'
 import { desktopErrorMessage } from '../../concerns/ipc/error-messages'
-import { donationCanRetry, donationCreatedNotice, donationRequiresNewIntent, donationStatusMessage } from '../../concerns/donations/donation-status'
+import { donationCanRetry, donationRequiresNewIntent, donationStatusMessage } from '../../concerns/donations/donation-status'
 
 const router = useRouter()
 const auth = useAuthStore()
 const signedInAs = computed(() => auth.session?.email ?? '')
-const amount = ref('10,00')
 const donation = ref<DonationOrderSummary | null>(null)
 const busy = ref(false)
 const error = ref('')
-const amountError = ref('')
 const notice = ref('')
 const checkoutUrl = computed(() => donation.value?.checkoutUrl
   ?? donation.value?.attempts?.find((attempt) => attempt.paymentId === donation.value?.paymentId)?.checkoutUrl
@@ -31,26 +30,6 @@ async function refresh(): Promise<void> {
   try { donation.value = await loadCurrentDonation() }
   catch (cause) { error.value = desktopErrorMessage(cause, 'Serviço de doações indisponível. Tente novamente mais tarde') }
   finally { busy.value = false }
-}
-
-async function submit(): Promise<void> {
-  busy.value = true; error.value = ''; amountError.value = ''; notice.value = ''
-  try {
-    const result = await createDonation(amount.value.trim().replace(',', '.'))
-    if (isDonationInputError(result)) {
-      if (result.field === 'amount') amountError.value = result.message
-      else error.value = result.message
-      return
-    }
-    donation.value = result
-    notice.value = donationCreatedNotice(donation.value.status)
-  } catch (cause) {
-    error.value = desktopErrorMessage(cause, 'Não foi possível retomar o pagamento agora')
-  } finally { busy.value = false }
-}
-
-function isDonationInputError(result: DonationOrderSummary | DonationInputError): result is DonationInputError {
-  return 'kind' in result && result.kind === 'invalid_input'
 }
 
 async function retry(): Promise<void> {
@@ -74,10 +53,8 @@ async function openCheckout(): Promise<void> {
 function newIntent(): void {
   startNewDonationIntent()
   donation.value = null
-  amount.value = ''
   error.value = ''
-  amountError.value = ''
-  notice.value = 'Informe outra quantia para criar uma nova intenção de doação.'
+  notice.value = ''
 }
 
 async function leave(): Promise<void> {
@@ -95,30 +72,24 @@ onMounted(() => {
     <p class="eyebrow">Apoio ao projeto</p>
     <h1>Apoiar o ContabiliNico</h1>
     <p v-if="signedInAs" class="account">Conectado como <strong>{{ signedInAs }}</strong> · <button class="text-button" type="button" @click="leave">Sair</button></p>
-    <p class="intro">Ajude a manter o desenvolvimento do aplicativo. O pagamento acontece em uma página segura do Stripe, no ambiente de testes.</p>
+    <p class="intro">Ajude a manter o desenvolvimento do aplicativo. Você paga com cartão no formulário do Mercado Pago, no ambiente de testes; o ContabiliNico nunca vê o número do cartão.</p>
 
-    <div class="support-card">
-      <span class="test-badge">AMBIENTE DE TESTES</span>
-      <form v-if="!donation" class="donation-form" @submit.prevent="submit">
-        <label for="donation-amount">Valor da doação (BRL)</label>
-        <div class="amount-field"><span>R$</span><input id="donation-amount" v-model="amount" inputmode="decimal" autocomplete="off"
-          :aria-invalid="Boolean(amountError)" :aria-describedby="amountError ? 'amount-help amount-error' : 'amount-help'" @input="amountError = ''" /></div>
-        <small id="amount-help">Mínimo de R$ 0,50 e até duas casas decimais.</small>
-        <small v-if="amountError" id="amount-error" class="error" role="alert">{{ amountError }}</small>
-        <button class="button primary" type="submit" :disabled="busy">{{ busy ? 'Enviando…' : 'Criar pedido de doação' }}</button>
-      </form>
+    <CardDonationPanel />
 
-      <template v-else>
+    <!-- Pedidos anteriores pelo Stripe (US09) continuam consultáveis; os novos vão pelo Mercado Pago. -->
+    <div v-if="donation" class="support-card">
+      <span class="test-badge">PEDIDO ANTERIOR · STRIPE</span>
+      <template v-if="donation">
         <div class="status-panel" :class="{ confirmed: paid }" role="status">
           <span class="status-label">Situação</span>
           <strong>{{ donationStatusMessage(paid ? donation.status : attemptStatus, latestReason) }}</strong>
           <span>Pedido {{ donation.orderId }}</span>
         </div>
         <dl class="order-details"><div><dt>Valor da doação</dt><dd :aria-describedby="valueRejected ? 'amount-rejection' : undefined" :aria-invalid="valueRejected">R$ {{ donation.amount }}</dd></div><div><dt>Moeda</dt><dd>{{ donation.currency }}</dd></div></dl>
-        <p v-if="valueRejected" id="amount-rejection" class="error" role="alert">O campo “Valor da doação” foi recusado pelo serviço de pagamentos. Nenhuma sessão foi aberta. Informe outra quantia para continuar.</p>
+        <p v-if="valueRejected" id="amount-rejection" class="error" role="alert">O valor foi recusado pelo serviço de pagamentos e nenhuma sessão foi aberta. Use o pagamento por cartão acima.</p>
         <div class="actions">
           <button v-if="checkoutUrl && !paid" class="button primary" type="button" :disabled="busy" @click="openCheckout">Continuar para o pagamento</button>
-          <button v-if="valueRejected" class="button secondary" type="button" :disabled="busy" @click="newIntent">Informar outra quantia</button>
+          <button v-if="valueRejected" class="button secondary" type="button" :disabled="busy" @click="newIntent">Dispensar este pedido</button>
           <button v-else-if="!paid && !uncertain && donationCanRetry(attemptStatus, latestReason)" class="button secondary" type="button" :disabled="busy" @click="retry">Tentar novamente</button>
           <button class="text-button" type="button" :disabled="busy" @click="refresh">{{ busy ? 'Consultando…' : 'Atualizar situação' }}</button>
         </div>
