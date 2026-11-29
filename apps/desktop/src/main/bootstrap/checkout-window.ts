@@ -17,6 +17,9 @@ export function openCheckoutWindow(runtimeDirectory: string, parent: BrowserWind
       partition: 'checkout-mercado-pago',
     },
   })
+  // Script de terceiro no frame principal: nenhuma permissão (câmera, microfone, notificações, área de transferência...).
+  window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  window.webContents.session.setPermissionCheckHandler(() => false)
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => event.preventDefault())
   window.once('ready-to-show', () => window.show())

@@ -90,21 +90,40 @@ export class PrismaMercadoPagoPaymentRepository implements MercadoPagoPaymentRep
         where: { id: paymentId, orderId, stripeIdempotencyKey: null },
         select: { status: true, mercadoPagoId: true },
       });
-      if (!payment || (payment.mercadoPagoId !== null && payment.mercadoPagoId !== result.id)) return false;
+      if (!payment) return false;
+      if (payment.mercadoPagoId !== null && payment.mercadoPagoId !== result.id) {
+        // Outro pagamento do gateway para a mesma tentativa: só acontece se a idempotência do gateway falhar.
+        // Não muda nada, mas fica registrado para estorno manual.
+        if (result.status === 'approved') await recordOnce(tx, orderId, paymentId, origin, `COBRANCA_DUPLICADA_${result.id}`);
+        return false;
+      }
 
       let next: PaymentTransition | undefined;
       if (payment.status === 'paga' && order.status === 'pago' && result.status === 'refunded'
         && result.amountInCents === result.refundedInCents) {
         next = { payment: 'estornada', order: 'estornado', reason: 'ESTORNO_INTEGRAL' };
       } else {
-        if (settled.has(payment.status) || order.status === 'pago' || order.status === 'estornado') return true;
+        if (settled.has(payment.status) || order.status === 'pago' || order.status === 'estornado') {
+          // Estado fora da tabela depois de encerrado (ex.: charged_back): registra para conciliação, sem mudar nada.
+          if (!transitions.has(result.status) && result.status !== 'refunded') {
+            await recordOnce(tx, orderId, paymentId, origin, unknownState(result.status));
+          }
+          return true;
+        }
         const active = await tx.donationOpeningReservation.findUnique({
           where: { orderId }, select: { operation: { select: { paymentId: true } } },
         });
-        if (active?.operation.paymentId !== paymentId) return false;
+        if (active?.operation.paymentId !== paymentId) {
+          // Cobrança aprovada numa tentativa que já não é a ativa: não confirma o pedido, mas não pode sumir.
+          if (result.status === 'approved') await recordOnce(tx, orderId, paymentId, origin, 'COBRANCA_FORA_DA_TENTATIVA_ATIVA');
+          return false;
+        }
         next = transitions.get(result.status);
       }
-      if (!next) return false;
+      if (!next) {
+        await recordOnce(tx, orderId, paymentId, origin, unknownState(result.status));
+        return false;
+      }
       if (next.payment === payment.status) return true;
 
       const confirmedAt = next.payment === 'paga' ? new Date() : undefined;
@@ -121,6 +140,25 @@ export class PrismaMercadoPagoPaymentRepository implements MercadoPagoPaymentRep
     });
   }
 
+  /**
+   * Resultado incerto que a busca no gateway não encontrou depois da janela de reenvio: nenhuma cobrança
+   * existe para esta tentativa. Ela vira expirada e o pedido volta a aceitar pagamento, em vez de ficar
+   * travado para sempre. Se uma cobrança aparecer depois, ela é registrada para conciliação.
+   */
+  async abandonUncertain(orderId: string, paymentId: string): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      if (!await lockOrder(tx, orderId)) return false;
+      const updated = await tx.payment.updateMany({
+        where: { id: paymentId, orderId, status: 'indeterminada', mercadoPagoId: null },
+        data: { status: 'expirada', reason: 'COBRANCA_NAO_ENCONTRADA' },
+      });
+      if (updated.count === 0) return false;
+      await this.release(tx, orderId, paymentId);
+      await tx.paymentEvent.create({ data: { orderId, paymentId, origin: 'gateway', toStatus: 'expirada', reason: 'COBRANCA_NAO_ENCONTRADA' } });
+      return true;
+    });
+  }
+
   private async release(tx: Prisma.TransactionClient, orderId: string, paymentId: string) {
     await tx.donationOpeningReservation.deleteMany({ where: { orderId, operation: { paymentId } } });
   }
@@ -132,4 +170,15 @@ async function lockOrder(tx: Prisma.TransactionClient, orderId: string): Promise
     WHERE id = ${orderId}::uuid AND provider = 'mercado_pago' FOR NO KEY UPDATE
   `;
   return order;
+}
+
+function unknownState(status: string): string {
+  return `ESTADO_GATEWAY_${status.toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, 40)}`;
+}
+
+/** Registro para conciliação: um evento sem transição, uma vez por motivo e tentativa. */
+async function recordOnce(tx: Prisma.TransactionClient, orderId: string, paymentId: string,
+  origin: 'gateway' | 'webhook', reason: string): Promise<void> {
+  if (await tx.paymentEvent.findFirst({ where: { orderId, paymentId, reason }, select: { id: true } })) return;
+  await tx.paymentEvent.create({ data: { orderId, paymentId, origin, toStatus: null, reason } });
 }

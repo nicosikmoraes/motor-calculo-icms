@@ -566,12 +566,22 @@ Transições **proibidas** (a notícia é aceita e não muda nada):
   recusa atrasada de uma tentativa anterior).
 - Pagamento cujo `external_reference`, tentativa nos metadados, valor, moeda
   ou ambiente (`live_mode`) não batem com o pedido.
-- Estorno parcial, ou estado do gateway fora da tabela: é ignorado e não muda
-  o pedido nem a tentativa (ainda não há registro próprio para conciliação).
+- Estado do gateway fora da tabela (por exemplo `authorized` ou um
+  `charged_back` depois de pago): não muda nada e fica **registrado para
+  conciliação** como evento sem transição (`ESTADO_GATEWAY_<STATUS>`), uma vez.
+- Cobrança aprovada numa tentativa que já não é a ativa, ou um segundo id do
+  gateway para a mesma tentativa (idempotência do gateway falhando): não
+  confirma o pedido e fica registrada (`COBRANCA_FORA_DA_TENTATIVA_ATIVA`,
+  `COBRANCA_DUPLICADA_<id>`) para estorno manual.
 
 Resultado incerto (timeout na cobrança) deixa a tentativa `indeterminada` e
 bloqueia outra cobrança até a conciliação, que consulta o gateway pela
-referência do pedido.
+referência do pedido ao consultar o pedido. Se, passados a janela de reenvio
+(10 min) e mais 5 min de margem para a indexação da busca, nenhuma cobrança for
+encontrada, a tentativa vira `expirada` (`COBRANCA_NAO_ENCONTRADA`) e o pedido
+volta a aceitar pagamento, em vez de ficar travado. O desktop não reenvia nesse
+caso: o Brick geraria um token novo, que seria outra operação; a pessoa fecha a
+janela e atualiza a situação.
 
 #### Idempotência, dos dois lados
 
@@ -595,7 +605,11 @@ referência do pedido.
   Uma notificação regravada só provoca uma nova consulta ao gateway, cujo
   resultado é a fonte de verdade.
 - Falha ao consultar o gateway ou ao gravar responde `503`, para o gateway
-  reenviar. Tudo o mais responde `200`, inclusive repetição e notícia sem efeito.
+  reenviar. Tudo o mais responde `200`, inclusive repetição, notícia sem efeito,
+  pagamento inexistente (o "Enviar teste" do painel) e pagamento da conta que
+  não veio do ContabiliNico (sem referência e metadados).
+- Uma notificação válida pode ser regravada e reenviada; cada reenvio só custa
+  uma consulta ao gateway. Limitar requisições fica para o deploy (Atividade 15).
 
 #### Desktop
 
@@ -604,8 +618,8 @@ janela principal, porque ela carrega o SDK de `sdk.mercadopago.com`:
 
 - preload exclusivo com três funções (contexto, envio, fechar), sem a ponte
   fiscal; os canais `checkout:*` só respondem à janela que os abriu;
-- sessão do Electron separada, sandbox, sem popups nem navegação, e uma CSP
-  que libera só os domínios do Mercado Pago;
+- sessão do Electron separada que nega todas as permissões, sandbox, sem
+  popups nem navegação, e uma CSP que libera só os domínios do Mercado Pago;
 - o processo main guarda o JWT, gera a chave de operação e trava o clique
   duplo; a janela recebe só a Public Key (que pode ir ao navegador), o e-mail
   da conta e o valor para exibir;

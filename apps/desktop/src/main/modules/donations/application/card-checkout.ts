@@ -26,13 +26,15 @@ function resultOf(order: DonationOrderSummary, inFlight: boolean): CardCheckoutR
   if (!inFlight && (attempt === 'recusada' || attempt === 'falha_na_criacao' || attempt === 'expirada')) {
     return { state: 'recusado', message: 'Pagamento recusado. Confira os dados ou tente outro cartão.', done: false }
   }
-  return { state: 'verificando', message: 'Não tivemos a resposta do pagamento ainda. Envie de novo: ele não será cobrado duas vezes.', done: false }
+  // Não oferecer reenvio: o Brick geraria um token novo, que a API recusaria como outra operação.
+  // A conciliação é pela consulta ao pedido, que procura a cobrança no gateway sem cobrar de novo.
+  return { state: 'verificando', message: 'Ainda não tivemos a resposta do pagamento. Feche esta janela e atualize a situação: ele não será cobrado duas vezes.', done: true }
 }
 
 /**
  * Sessão de uma janela de checkout: guarda o pedido, a chave de intenção e a chave da operação.
  * - clique duplo: um envio por vez;
- * - resposta incerta: o reenvio usa a mesma chave, e o gateway não cobra duas vezes;
+ * - resposta incerta: encerra o envio; a consulta ao pedido concilia com o gateway;
  * - recusa: a próxima tentativa (outro cartão) é outra operação, com chave nova.
  */
 export function createCardCheckout(options: {

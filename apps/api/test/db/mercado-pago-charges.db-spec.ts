@@ -276,4 +276,21 @@ describe('Cobranças Mercado Pago via HTTP e PostgreSQL', () => {
     const { rows } = await pool.query('SELECT status FROM payments WHERE mercado_pago_id = $1', ['60141009']);
     expect(rows).toEqual([{ status: 'paga' }]);
   });
+
+  it('resultado incerto sem cobrança encontrada depois da janela de reenvio destrava o pedido (nada foi cobrado)', async () => {
+    const order = await newOrder();
+    transport.mockRejectedValueOnce(new Error('conexão recusada antes de chegar ao gateway'));
+    await charge(order).expect(202);
+    // Simula a passagem do tempo: a tentativa foi enviada há 20 minutos.
+    await pool.query(`UPDATE payments SET first_sent_at = first_sent_at - interval '20 minutes', updated_at = updated_at - interval '20 minutes'
+      WHERE order_id = $1::uuid`, [order.orderId]);
+    transport.mockResolvedValueOnce(Response.json({ results: [], paging: { total: 0 } }));
+    const unlocked = await inspect(order).expect(200);
+    expect(unlocked.body.data).toMatchObject({ status: 'pendente', attempts: [{ status: 'expirada', reason: 'COBRANCA_NAO_ENCONTRADA' }] });
+
+    transport.mockImplementationOnce(async (_url, init) => Response.json(providerResponse(JSON.parse(String(init?.body)), 'approved', 60141099)));
+    const paid = await charge(order, randomUUID(), { ...card, token: 'token-nova-tentativa' }).expect(200);
+    expect(paid.body.data.status).toBe('pago');
+  });
 });
+

@@ -105,6 +105,10 @@ Ao rodar o app, um import em tempo de execução no preload do checkout fez o
 build separar um chunk que o preload com sandbox não carrega; o preload agora
 importa só tipos, com teste. Falta ver o Brick renderizando com a Public Key.
 
+Mudança de escopo registrada: a tela de apoio deixou de criar doações pelo
+Stripe. Ela mostra só um pedido Stripe anterior; as novas doações vão pelo
+cartão do Mercado Pago. A API do Stripe continua intacta.
+
 ## 6. CI, demonstração e fechamento · CA1 a CA11
 
 - Rodar lint, build, tipagem, testes HTTP e persistência. Incluir o segredo

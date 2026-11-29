@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import type { DonationOrderQueries, OwnedDonationOrder } from '../ports/donation-order-queries.js';
 import type { CardAttemptInput, MercadoPagoAttemptReference, MercadoPagoGateway, MercadoPagoPayment } from '../ports/mercado-pago-gateway.js';
-import { cardDispatchLeaseMs, type CardDispatch, type MercadoPagoPaymentRepository } from '../ports/mercado-pago-payment-repository.js';
+import { cardAbandonAfterMs, cardDispatchLeaseMs, type CardDispatch, type MercadoPagoPaymentRepository } from '../ports/mercado-pago-payment-repository.js';
 import { DonationCreationError } from './donation-creation.error.js';
 import { donationServiceUnavailable, findOwnedDonation, hashDonationIntent, isDonationId, toDonationOrderView } from './donation-order.js';
 
@@ -56,7 +56,10 @@ export class MercadoPagoCharges {
     const reference = { orderId: order.orderId, paymentId: payment.paymentId, firstSentAt: payment.firstSentAt };
     try {
       const result = await this.sandbox.gateway.findPayment(reference);
-      return result !== null && await this.applyMatchingPayment(reference, result);
+      if (result) return await this.applyMatchingPayment(reference, result);
+      // Nenhuma cobrança encontrada depois da janela de reenvio: a tentativa é encerrada e o pedido destrava.
+      const abandoned = payment.status === 'indeterminada' && Date.now() - payment.firstSentAt.getTime() >= cardAbandonAfterMs;
+      return abandoned && await this.repository.abandonUncertain(order.orderId, payment.paymentId);
     } catch {
       // A consulta pode falhar ou ainda não enxergar a tentativa. O estado gravado continua válido.
       return false;

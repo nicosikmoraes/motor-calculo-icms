@@ -13,7 +13,8 @@ import { createDbUser, deleteDbUsers } from '../support/db-users.js';
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error('Defina DATABASE_URL para o PostgreSQL descartável antes de executar test:db.');
 
-const webhookSecret = 'segredo-do-webhook-de-teste';
+// O do CI (ci.yml) quando existir; senão, um descartável. Nunca o de produção.
+const webhookSecret = process.env.PAGAMENTO_WEBHOOK_SECRET || 'segredo-do-webhook-de-teste';
 const card = {
   token: 'token-ficticio-cartao', payment_method_id: 'visa', issuer_id: '310',
   identification: { type: 'CPF', number: '12345678909' },
@@ -194,6 +195,89 @@ describe('Webhook do Mercado Pago (US13, CA6 a CA10)', () => {
     const { rows } = await pool.query(`SELECT count(*)::int AS refunds FROM payment_events
       WHERE order_id = $1::uuid AND to_status = 'estornada'`, [orderId]);
     expect(rows[0].refunds).toBe(1);
+  });
+
+  it('em análise → recusada ou cancelada pelo webhook volta o pedido a pendente e libera outra tentativa', async () => {
+    for (const [status, attempt] of [['rejected', 'recusada'], ['cancelled', 'expirada']] as const) {
+      const { orderId, payment } = await orderInAnalysis(status === 'rejected' ? 70141010 : 70141011);
+      gatewayAnswers({ ...payment, status });
+      await notify(String(payment.id)).expect(200);
+      expect(await snapshot(orderId)).toMatchObject({ order_status: 'pendente', payments: [{ status: attempt }] });
+      const { rows } = await pool.query('SELECT count(*)::int AS open FROM donation_opening_reservations WHERE order_id = $1::uuid', [orderId]);
+      expect(rows[0].open).toBe(0);
+    }
+  });
+
+  it('estado do gateway fora da tabela é registrado para conciliação uma vez, sem mudar o pedido', async () => {
+    const { orderId, payment } = await orderInAnalysis(70141012);
+    const before = await snapshot(orderId);
+    gatewayAnswers({ ...payment, status: 'authorized' });
+    await notify(String(payment.id)).expect(200);
+    await notify(String(payment.id)).expect(200);
+    const { rows } = await pool.query(`SELECT to_status, reason, origin FROM payment_events
+      WHERE order_id = $1::uuid AND reason LIKE 'ESTADO_GATEWAY_%'`, [orderId]);
+    expect(rows).toEqual([{ to_status: null, reason: 'ESTADO_GATEWAY_AUTHORIZED', origin: 'webhook' }]);
+    const after = await snapshot(orderId);
+    expect({ ...after, events: before.events }).toEqual(before);
+  });
+
+  it('pagamento da conta que não é do ContabiliNico (sem metadados ou referência inválida) responde 200 sem efeito', async () => {
+    for (const foreign of [
+      { id: 70141013, status: 'approved', transaction_amount: 10, currency_id: 'BRL', live_mode: false, external_reference: 'pedido-de-outra-loja' },
+      { id: 70141014, status: 'approved', transaction_amount: 10, currency_id: 'BRL', live_mode: false, external_reference: 'nao-e-uuid',
+        metadata: { donation_payment_id: 'tambem-nao' } },
+    ]) {
+      transport.mockImplementation(async () => Response.json(foreign));
+      await notify(String(foreign.id)).expect(200);
+    }
+  });
+
+  it('CA9: o webhook chega ANTES da resposta da cobrança e o resultado é o mesmo: pago, uma transição', async () => {
+    const intent = randomUUID();
+    const { body } = await http().post('/donation-orders/mercadopago').set(ownerAuth())
+      .set('X-Donation-Intent', intent).send({ optionId }).expect(201);
+    const orderId = body.data.orderId as string;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let approved!: GatewayPayment;
+    let posted!: () => void;
+    const chargeSent = new Promise<void>((resolve) => { posted = resolve; });
+    transport.mockImplementation(async (url, init) => {
+      if (init?.method === 'POST') {
+        approved = gatewayPayment(JSON.parse(String(init.body)), 'approved', 70141015);
+        posted();
+        await gate;
+        return Response.json(approved, { status: 201 });
+      }
+      expect(String(url)).toBe('https://api.mercadopago.com/v1/payments/70141015');
+      return Response.json(approved);
+    });
+    const charging = http().post(`/donation-orders/${orderId}/card-attempts`).set(ownerAuth())
+      .set('X-Donation-Intent', intent).set('Idempotency-Key', randomUUID()).send(card).then((response) => response);
+    await chargeSent;
+    await notify('70141015').expect(200);
+    release();
+    const charged = await charging;
+    expect(charged.status).toBe(200);
+    expect(charged.body.data.status).toBe('pago');
+    const { rows } = await pool.query(`SELECT origin FROM payment_events WHERE order_id = $1::uuid AND to_status = 'paga'`, [orderId]);
+    expect(rows).toEqual([{ origin: 'webhook' }]);
+  });
+
+  it('chargeback de um pedido pago e uma segunda cobrança da mesma tentativa ficam registrados, sem mudar o pedido', async () => {
+    const { orderId, payment } = await orderInAnalysis(70141016);
+    gatewayAnswers({ ...payment, status: 'approved' });
+    await notify(String(payment.id)).expect(200);
+    gatewayAnswers({ ...payment, status: 'charged_back' });
+    await notify(String(payment.id)).expect(200);
+    await notify(String(payment.id)).expect(200);
+    const duplicate = { ...payment, id: 70141017, status: 'approved' };
+    gatewayAnswers(duplicate);
+    await notify('70141017').expect(200);
+
+    expect(await snapshot(orderId)).toMatchObject({ order_status: 'pago', payments: [{ status: 'paga', mp: String(payment.id) }] });
+    const { rows } = await pool.query(`SELECT reason FROM payment_events WHERE order_id = $1::uuid AND to_status IS NULL ORDER BY reason`, [orderId]);
+    expect(rows.map((row) => row.reason)).toEqual(['COBRANCA_DUPLICADA_70141017', 'ESTADO_GATEWAY_CHARGED_BACK']);
   });
 
   it('falha ao consultar o gateway responde 503 (para o Mercado Pago reenviar) e não muda nada', async () => {

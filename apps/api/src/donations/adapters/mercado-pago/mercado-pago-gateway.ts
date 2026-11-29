@@ -65,7 +65,9 @@ export class MercadoPagoPaymentsAdapter implements MercadoPagoGateway {
     const response = await this.send(`/v1/payments/${encodeURIComponent(id)}`);
     if (response.status === 404) return null;
     if (!response.ok) throw new Error('Mercado Pago não confirmou a consulta do pagamento');
-    return readPayment(await response.json());
+    const body: unknown = await response.json();
+    // Pagamento da conta que não veio do ContabiliNico (sem referência e metadados): não é nosso.
+    try { return readPayment(body); } catch { return null; }
   }
 
   private send(path: string, init: RequestInit = {}) {

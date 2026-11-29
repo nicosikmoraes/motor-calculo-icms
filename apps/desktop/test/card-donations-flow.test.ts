@@ -66,6 +66,8 @@ describe('o que a tela mostra para cada situação (CA4 a CA6)', () => {
     [order('pendente'), { tone: 'neutral', title: 'Aguardando pagamento', canPay: true, canStartNew: false }],
     [order('pendente', 'recusada'), { tone: 'error', title: 'Pagamento recusado', canPay: true, canStartNew: false }],
     [order('pendente', 'indeterminada'), { tone: 'warning', title: 'Estamos confirmando o pagamento', canPay: false, canStartNew: false }],
+    [order('pendente', 'pendente'), { tone: 'warning', title: 'Estamos confirmando o pagamento', canPay: false, canStartNew: false }],
+    [order('pendente', 'expirada'), { tone: 'error', title: 'Pagamento recusado', canPay: true, canStartNew: false }],
     [order('em_analise', 'em_analise'), { tone: 'warning', title: 'Estamos confirmando o pagamento', canPay: false, canStartNew: false }],
     [order('pago', 'paga'), { tone: 'success', title: 'Pago', canPay: false, canStartNew: true }],
     [order('estornado', 'estornada'), { tone: 'neutral', title: 'Estornado', canPay: false, canStartNew: true }],

@@ -21,6 +21,7 @@ export class MercadoPagoWebhookUnavailableError extends Error {
 }
 
 const gatewayPaymentId = /^[1-9]\d{0,29}$/;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Recebe a notificação do Mercado Pago. A ordem é a regra de segurança:
@@ -53,7 +54,7 @@ export class MercadoPagoWebhook {
 
     const payment = await this.gateway.getPayment(id);
     // Inexistente no gateway (como o "Enviar teste" do painel): 200 sem efeito, senão ele reenvia para sempre.
-    if (!payment || payment.id !== id) return { applied: false };
+    if (!payment || payment.id !== id || !uuid.test(payment.orderId) || !uuid.test(payment.paymentId)) return { applied: false };
     return { applied: await this.repository.applyPayment(payment, 'webhook') };
   }
 }

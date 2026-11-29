@@ -19,7 +19,8 @@ export function cardDonationView(order: DonationOrderSummary): CardDonationView 
   if (order.status === 'estornado') {
     return { tone: 'neutral', title: 'Estornado', detail: 'O pagamento foi estornado pelo Mercado Pago.', canPay: false, canStartNew: true }
   }
-  if (order.status === 'em_analise' || attempt === 'indeterminada' || attempt === 'em_analise') {
+  // pendente = envio em andamento (ou interrompido): a API ainda pode estar falando com o gateway.
+  if (order.status === 'em_analise' || attempt === 'indeterminada' || attempt === 'em_analise' || attempt === 'pendente') {
     return { tone: 'warning', title: 'Estamos confirmando o pagamento',
       detail: 'O Mercado Pago ainda está analisando. Atualize a situação em alguns instantes; não é preciso pagar de novo.', canPay: false, canStartNew: false }
   }

@@ -41,13 +41,13 @@ describe('sessão de checkout do cartão (janela isolada)', () => {
     expect(client.chargeCard).toHaveBeenCalledTimes(1)
   })
 
-  it('resposta incerta: reenviar usa a MESMA chave de operação (o gateway não cobra duas vezes)', async () => {
+  it('resposta incerta encerra o envio nesta janela: o Brick geraria outro token, e a conciliação é pela consulta', async () => {
     const { checkout, client } = setup()
     client.chargeCard.mockResolvedValueOnce({ order: order('pendente', 'indeterminada'), inFlight: true })
-      .mockResolvedValueOnce({ order: order('pago', 'paga'), inFlight: false })
-    await expect(checkout.submit(card)).resolves.toMatchObject({ state: 'verificando', done: false })
-    await checkout.submit(card)
-    expect(client.chargeCard.mock.calls.map((call) => call[2])).toEqual(['operacao-1-abcdefghijk', 'operacao-1-abcdefghijk'])
+    await expect(checkout.submit(card)).resolves.toMatchObject({ state: 'verificando', done: true,
+      message: expect.stringContaining('Feche esta janela e atualize a situação') })
+    await expect(checkout.submit({ ...card, token: 'tok_novo_do_brick' })).rejects.toThrow('Este pedido já tem um pagamento em andamento ou concluído.')
+    expect(client.chargeCard).toHaveBeenCalledTimes(1)
   })
 
   it('recusa: a próxima tentativa (outro cartão) usa uma chave NOVA', async () => {
