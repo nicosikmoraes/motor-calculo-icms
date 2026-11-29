@@ -1,6 +1,6 @@
 ---
 issue: 60
-status: aprovada
+status: implementada
 ---
 
 # US13 — Pagar doação por cartão com Mercado Pago

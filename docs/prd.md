@@ -1,7 +1,7 @@
 # Product Requirements Document (PRD)
 
 **Projeto:** ContabiliNico
-**Versão:** 0.6.0 — pagamento por cartão (US13)
+**Versão:** 0.6.0 — pagamento por cartão (US13) entregue
 **Última atualização:** 29/11/2026
 
 > Este documento apresenta o que o produto faz em formato acadêmico. As regras
@@ -292,7 +292,7 @@ A história cobre o CRUD na API. Veja os
 [Issue #57](https://github.com/nicosikmoraes/motor-calculo-icms/issues/57).
 
 <a id="us13"></a>
-### US13 — Pagar doação por cartão com Mercado Pago · `Must Have` · `L` · Status: `🟡 Ready`
+### US13 — Pagar doação por cartão com Mercado Pago · `Must Have` · `L` · Status: `🟢 Live`
 
 **Como** apoiador autenticado, **eu quero** pagar uma doação com cartão no
 checkout do ContabiliNico **para** acompanhar a confirmação no próprio
@@ -402,4 +402,4 @@ fiscal. A tela demonstra a interação esperada, não prova uma implementação.
 | 11/10/2026 | 0.3.0 | Revisão da rastreabilidade; âncoras estáveis por história; glossário de cadastros e doações; RN-036 a RN-039 explicitam US09; vínculo do protótipo às jornadas |
 | 17/11/2026 | 0.4.0 | US10 (Entrar no sistema) entregue e US11 registrada; contas e papéis na API de doações; atores Apoiador e Administrador; RN-040 e RN-041 |
 | 18/11/2026 | 0.5.0 | US11 (Quem pode o quê) entregue: 403 por papel, regra de dono e menu por papel; RN-042 |
-| 29/11/2026 | 0.6.0 | US13 (Pagar doação por cartão com Mercado Pago) registrada; RN-044 e RN-045 |
+| 29/11/2026 | 0.6.0 | US13 (Pagar doação por cartão com Mercado Pago) entregue: checkout em sandbox, webhook assinado e máquina de estados; RN-044 e RN-045 |
