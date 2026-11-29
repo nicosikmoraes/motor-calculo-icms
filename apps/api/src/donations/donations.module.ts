@@ -6,6 +6,7 @@ import { HandlePaymentEvent } from './application/handle-payment-event.js';
 import { InspectDonation } from './application/inspect-donation.js';
 import { MercadoPagoCharges } from './application/mercado-pago-charges.js';
 import { MercadoPagoOrders } from './application/mercado-pago-orders.js';
+import { MercadoPagoWebhook } from './application/mercado-pago-webhook.js';
 import { RetryDonation } from './application/retry-donation.js';
 import { AdminDonationsController } from '../http/controllers/donations/admin-donations.controller.js';
 import { DonationOptionsController } from '../http/controllers/donations/donation-options.controller.js';
@@ -13,6 +14,7 @@ import { DonationOrdersController } from '../http/controllers/donations/donation
 import { StripeWebhookController } from '../http/controllers/donations/stripe-webhook.controller.js';
 import { DonationsReturnController } from '../http/controllers/donations/donations-return.controller.js';
 import { MercadoPagoConfigurationController } from '../http/controllers/donations/mercado-pago-configuration.controller.js';
+import { MercadoPagoWebhookController } from '../http/controllers/donations/mercado-pago-webhook.controller.js';
 import { PrismaDonationCreationRepository } from './adapters/prisma/donation-creation-repository.js';
 import { PrismaDonationRepository } from './adapters/prisma/prisma-donation-repository.js';
 import { PrismaMercadoPagoOrderRepository } from './adapters/prisma/prisma-mercado-pago-order-repository.js';
@@ -45,7 +47,7 @@ function readCheckoutConfiguration(config: ConfigService) {
 
 @Module({
   controllers: [DonationOrdersController, DonationOptionsController, StripeWebhookController, DonationsReturnController,
-    AdminDonationsController, MercadoPagoConfigurationController],
+    AdminDonationsController, MercadoPagoConfigurationController, MercadoPagoWebhookController],
   providers: [
     { provide: DONATION_CREATION_REPOSITORY, inject: [PrismaClient],
       useFactory: (prisma: PrismaClient) => new PrismaDonationCreationRepository(prisma) },
@@ -54,6 +56,10 @@ function readCheckoutConfiguration(config: ConfigService) {
     { provide: MercadoPagoOrders, inject: [PrismaClient, MercadoPagoCharges],
       useFactory: (prisma: PrismaClient, charges: MercadoPagoCharges) =>
         new MercadoPagoOrders(new PrismaMercadoPagoOrderRepository(prisma), new PrismaDonationOrderQueries(prisma, 'mercado_pago'), charges) },
+    { provide: MercadoPagoWebhook, inject: [PrismaClient, ConfigService],
+      useFactory: (prisma: PrismaClient, config: ConfigService) => new MercadoPagoWebhook(
+        new PrismaMercadoPagoPaymentRepository(prisma), readMercadoPagoSandbox(config)?.gateway,
+        config.get<string>('PAGAMENTO_WEBHOOK_SECRET') || undefined) },
     { provide: MercadoPagoCharges, inject: [PrismaClient, ConfigService],
       useFactory: (prisma: PrismaClient, config: ConfigService) => new MercadoPagoCharges(
         new PrismaMercadoPagoPaymentRepository(prisma), new PrismaDonationOrderQueries(prisma, 'mercado_pago'), readMercadoPagoSandbox(config)) },

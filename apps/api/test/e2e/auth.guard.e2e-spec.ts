@@ -17,6 +17,7 @@ const PUBLIC_ROUTES = [
   'GET /donations/return',
   'POST /auth/login',
   'POST /auth/register',
+  'POST /webhooks/mercadopago',
   'POST /webhooks/stripe',
 ];
 

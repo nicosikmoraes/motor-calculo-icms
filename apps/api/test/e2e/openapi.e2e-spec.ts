@@ -40,6 +40,7 @@ describe('Documento OpenAPI', () => {
     ['/auth/login', 'post'],
     ['/', 'get'],
     ['/webhooks/stripe', 'post'],
+    ['/webhooks/mercadopago', 'post'],
     ['/donations/return', 'get'],
   ] as const)('%s (%s) aparece sem cadeado', (path, method) => {
     expect(document.paths[path]?.[method]).toBeDefined();

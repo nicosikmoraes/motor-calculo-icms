@@ -56,6 +56,9 @@ importers:
       dotenv:
         specifier: ^18.0.9
         version: 18.0.9
+      mercadopago:
+        specifier: 3.6.2
+        version: 3.6.2
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -3368,6 +3371,10 @@ packages:
   media-typer@1.1.1:
     resolution: {integrity: sha512-yz3xRaG20c6/BOzvYoDaGtPmGscs7YivItZEEqe6GbwNfHuxu9YNmvnEkMzKldAGY4/80pRcQRZSEnhquk9XuQ==}
     engines: {node: '>= 0.8'}
+
+  mercadopago@3.6.2:
+    resolution: {integrity: sha512-GuNqZhO0Mp8juGmp6Hfq1CKmeyREoAAUmptaIbd7+SdSjySQ6gmq5aHXdDpeIhHGzlvPAXO964xrGQYGYLeD5Q==}
+    engines: {node: '>=18'}
 
   merge-descriptors@2.0.0:
     resolution: {integrity: sha512-Snk314V5ayFLhp3fkUREub6WtjBfPdCPY1Ln8/8munuLuiYhsABgBVWsozAG+MWMbVEvcdcpbi9R7ww22l9Q3g==}
@@ -7886,6 +7893,8 @@ snapshots:
   media-typer@0.3.0: {}
 
   media-typer@1.1.1: {}
+
+  mercadopago@3.6.2: {}
 
   merge-descriptors@2.0.0: {}
 

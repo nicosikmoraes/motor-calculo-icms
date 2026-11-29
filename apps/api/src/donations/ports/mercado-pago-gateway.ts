@@ -27,4 +27,6 @@ export interface MercadoPagoGateway {
     { kind: 'payment'; payment: MercadoPagoPayment } | { kind: 'invalid-card' }
   >;
   findPayment(reference: MercadoPagoAttemptReference): Promise<MercadoPagoPayment | null>;
+  /** Consulta um pagamento pelo id do gateway (GET /v1/payments/{id}). É a fonte de verdade do webhook. */
+  getPayment(id: string): Promise<MercadoPagoPayment>;
 }
