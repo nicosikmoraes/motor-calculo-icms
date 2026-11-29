@@ -23,6 +23,8 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin({ exclude: ['@motor/contracts'] })],
     build: {
       rollupOptions: {
+        // O checkout tem um preload só dele, sem a ponte fiscal.
+        input: { index: resolve('src/preload/index.ts'), checkout: resolve('src/preload/checkout.ts') },
         output: {
           format: 'cjs',
           entryFileNames: '[name].cjs',
@@ -38,5 +40,11 @@ export default defineConfig({
       },
     },
     plugins: [vue()],
+    build: {
+      rollupOptions: {
+        // A página do checkout é uma entrada separada, com CSP própria para os domínios do Mercado Pago.
+        input: { index: resolve('src/renderer/index.html'), checkout: resolve('src/renderer/checkout.html') },
+      },
+    },
   },
 })

@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { IPC_CHANNELS } from '@motor/contracts'
+import { CHECKOUT_CHANNELS, IPC_CHANNELS } from '@motor/contracts'
 import type { IpcMainInvokeEvent } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createIpcRouteRegistry, type IpcRouteHandler } from '../src/main/ipc/route-registry'
@@ -33,7 +33,7 @@ describe('registro de rotas IPC', () => {
 
     const events = [IPC_CHANNELS.AUTH_SESSION_EXPIRED, IPC_CHANNELS.BATCH_PROGRESS]
     const requests = Object.values(IPC_CHANNELS).filter((channel) => !events.some((event) => event === channel))
-    expect([...state.handlers.keys()].sort()).toEqual(requests.sort())
+    expect([...state.handlers.keys()].sort()).toEqual([...requests, ...Object.values(CHECKOUT_CHANNELS)].sort())
 
     const event = {} as IpcMainInvokeEvent
     state.handlers.get(IPC_CHANNELS.CREATE_ORGANIZATION)!(event, { name: 'Escritório de teste' })
