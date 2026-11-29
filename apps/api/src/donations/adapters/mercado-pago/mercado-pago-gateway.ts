@@ -54,6 +54,7 @@ export class MercadoPagoPaymentsAdapter implements MercadoPagoGateway {
     if (matches.length !== 1 || !id) throw new Error('Busca de pagamentos do Mercado Pago ambígua');
 
     const payment = await this.getPayment(id);
+    if (!payment) throw new Error('Pagamento encontrado na busca não existe na consulta');
     if (payment.id !== id || payment.orderId !== orderId || payment.paymentId !== paymentId) {
       throw new Error('Pagamento consultado diverge da tentativa');
     }
@@ -62,6 +63,7 @@ export class MercadoPagoPaymentsAdapter implements MercadoPagoGateway {
 
   async getPayment(id: string) {
     const response = await this.send(`/v1/payments/${encodeURIComponent(id)}`);
+    if (response.status === 404) return null;
     if (!response.ok) throw new Error('Mercado Pago não confirmou a consulta do pagamento');
     return readPayment(await response.json());
   }

@@ -52,7 +52,8 @@ export class MercadoPagoWebhook {
     if (!this.gateway) throw new MercadoPagoWebhookUnavailableError();
 
     const payment = await this.gateway.getPayment(id);
-    if (payment.id !== id) return { applied: false };
+    // Inexistente no gateway (como o "Enviar teste" do painel): 200 sem efeito, senão ele reenvia para sempre.
+    if (!payment || payment.id !== id) return { applied: false };
     return { applied: await this.repository.applyPayment(payment, 'webhook') };
   }
 }

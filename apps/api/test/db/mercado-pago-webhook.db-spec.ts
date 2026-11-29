@@ -204,6 +204,15 @@ describe('Webhook do Mercado Pago (US13, CA6 a CA10)', () => {
     expect(await snapshot(orderId)).toEqual(before);
   });
 
+  it('pagamento que não existe no gateway (o "Enviar teste" do painel) responde 200 sem efeito, para não ser reenviado para sempre', async () => {
+    transport.mockImplementation(async (url) => {
+      expect(String(url)).toBe('https://api.mercadopago.com/v1/payments/1212');
+      return Response.json({ message: 'Payment not found', status: 404 }, { status: 404 });
+    });
+    await notify('1212').expect(200);
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
   it('notificação assinada de outro tipo, ou com id que não é de pagamento, é aceita sem consultar nada', async () => {
     const requestId = randomUUID();
     await http().post('/webhooks/mercadopago?data.id=123&type=merchant_order').set('x-request-id', requestId)
