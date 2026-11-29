@@ -38,7 +38,8 @@ export class MercadoPagoWebhookController {
     const type = typeof queryType === 'string' ? queryType : typeof bodyType === 'string' ? bodyType : undefined;
     try {
       const { applied } = await this.webhook.receive({ xSignature, xRequestId, dataId, type });
-      this.logger.log(`Notificação ${xRequestId ?? '-'} do pagamento ${dataId ?? '-'}: ${applied ? 'aplicada' : 'sem efeito'}`);
+      // "conferida": corresponde a uma tentativa e passou pela máquina de estados (mudou o estado ou já estava nele).
+      this.logger.log(`Notificação ${xRequestId ?? '-'} do pagamento ${dataId ?? '-'}: ${applied ? 'conferida com o pedido' : 'ignorada'}`);
     } catch (error) {
       if (error instanceof InvalidMercadoPagoSignatureError) {
         this.logger.warn(`Notificação ${xRequestId ?? '-'} recusada: ${error.reason}`);
