@@ -156,6 +156,10 @@ const api: DesktopApi = {
     requireCalculated: input.requireCalculated,
     reuseScope: input.reuseScope, expectedDefinitionId: input.expectedDefinitionId,
   }),
+  saveDocumentPurchaseDecision: (input) => ipcRenderer.invoke(IPC_CHANNELS.SAVE_DOCUMENT_PURCHASE_DECISION, {
+    batchId: input.batchId, documentId: input.documentId, requestId: input.requestId,
+    expectedRunId: input.expectedRunId, decision: input.decision,
+  }),
   applyReusableFiscalAnswers: (batchId) => ipcRenderer.invoke(IPC_CHANNELS.APPLY_REUSABLE_FISCAL_ANSWERS, batchId),
 }
 

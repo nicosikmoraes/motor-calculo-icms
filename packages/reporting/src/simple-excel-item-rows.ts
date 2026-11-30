@@ -22,9 +22,10 @@ export function buildSimpleExcelItemRows(report: ReportData): { rows: Value[][];
     components.set(component, entry); evidence.set(id, components)
   }
   let declaredTotal = '0.00', icmsTotal = '0.00', fcpTotal = '0.00', partial = false
-  const rows = report.items.map(item => {
+  const rows = report.items.flatMap(item => {
     const document = documents.get(item.documentId)
     if (!document) throw new Error('Produto referencia documento ausente.')
+    if (document.purchaseReview?.decision === 'OTHER') return []
     const entries = evidence.get(key(item.documentId, item.itemNumber))
     const entry = entries?.get('ICMS_ENTRY') ?? entries?.get('ICMS_ST') ?? entries?.get('ICMS')
     const documentary = entry?.status !== 'EXCLUDED' ? documentaryTaxReview(item.calculation) : undefined
@@ -48,8 +49,8 @@ export function buildSimpleExcelItemRows(report: ReportData): { rows: Value[][];
     if (fcpAmount !== undefined) fcpTotal = addDecimals(fcpTotal, fcpAmount)
     if (documentary?.reported.retainedStAmount !== undefined) type += ' · ST anterior informada: R$ ' + documentary.reported.retainedStAmount.replace('.', ',')
     if (documentary?.reported.retainedFcpStAmount !== undefined) type += ' · FCP anterior: R$ ' + documentary.reported.retainedFcpStAmount.replace('.', ',')
-    return [document.number, item.itemNumber, item.description, item.declaredIcmsAmount ?? 'Sem destaque',
-      documentary ? 'Não apurado' : amount ?? (memory?.reviewReason ? 'Revisar' : status(entry)), documentary ? 'Não apurado' : fcpAmount ?? (fcpMemory?.reviewReason ? 'Revisar' : status(fcp ?? entry)), type]
+    return [[document.number, item.itemNumber, item.description, item.declaredIcmsAmount ?? 'Sem destaque',
+      documentary ? 'Não apurado' : amount ?? (memory?.reviewReason ? 'Revisar' : status(entry)), documentary ? 'Não apurado' : fcpAmount ?? (fcpMemory?.reviewReason ? 'Revisar' : status(fcp ?? entry)), type]]
   })
   return { rows, ...(rows.length ? { total: [undefined, undefined, partial ? 'TOTAL PARCIAL' : 'TOTAL', roundMoney(declaredTotal), roundMoney(icmsTotal), roundMoney(fcpTotal), undefined] } : {}) }
 }

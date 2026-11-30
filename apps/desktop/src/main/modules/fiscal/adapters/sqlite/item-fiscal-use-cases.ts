@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { CALCULATION_INCOMPLETE_PREFIX, documentaryTaxReview, fiscalCalculationView, itemCalculationComponents, itemCalculationStatus,
-  type ItemCalculationSummary, type ItemFiscalAnswers, type ItemFiscalContext, type SaveItemFiscalAnswersInput } from '@motor/contracts'
+  type DocumentPurchaseDecision, type ItemCalculationSummary, type ItemFiscalAnswers, type ItemFiscalContext,
+  type SaveDocumentPurchaseDecisionInput, type SaveItemFiscalAnswersInput } from '@motor/contracts'
 import { calculationCfopExclusionReason, isCalculationEligibleCfop, paranaInterstateEntryExclusionReason,
   type NormalizedNfe, type NormalizedNfeItem } from '@motor/domain'
 import { SqliteBatchRepository, SqliteCalculationRepository, SqliteCompanyRepository, SqliteFiscalAnswerDefinitionRepository,
   SqliteOrganizationRepository, type FiscalAnswerDefinitionKey, type NormalizedFiscalDocumentRecord, type SqliteDatabase } from '@motor/database'
-import type { CalculationMemory } from '@motor/tax-engine'
+import { pendingCalculation, type CalculationMemory } from '@motor/tax-engine'
 
 import { AUTOMATIC_CATALOG_VERSION, AUTOMATIC_XML_VERSION, automaticCalculationDescription, calculateAutomaticItem,
   calculateAutomaticXmlItem, isAutomaticCalculation, isAutomaticXmlCalculation } from '../../domain/automatic-xml-calculation'
@@ -13,7 +14,8 @@ import { allocatedDocument, positive } from '../../domain/document-charge-alloca
 import { purchaseReviewRequired, readItemFiscalAnswers, validateItemFiscalAnswers } from '../../domain/item-fiscal-answers'
 import { buildItemFiscalContext, buildItemFiscalReviewContext, memorySnapshot } from '../../domain/item-fiscal-context'
 import { classificationProductFamily } from '../../domain/product-classification-review'
-import { purchaseDestinationAnswers } from '../../domain/purchase-destination-policy'
+import { canReviewPurchaseItem, CONFIRMED_RESALE_ANSWERS, OTHER_PURCHASE_REASON, PURCHASE_DECISION_INPUT, purchaseDestinationAnswers,
+  readDocumentPurchaseDecision } from '../../domain/purchase-destination-policy'
 import { purchaseStScope } from '../../domain/purchase-st-context'
 import { effectiveProcessingDocument } from './conflict-evidence'
 import { documentFiscalBlock, documentaryState, readDocumentaryIndex } from './documentary-evidence'
@@ -27,20 +29,80 @@ function assertCompletedCalculation(calculation: ItemCalculationSummary, input: 
   throw new Error(`${CALCULATION_INCOMPLETE_PREFIX} item ${itemNumber}. ${reasons.join(' ') || 'Há dados ou regras pendentes.'} Confira a revisão avançada ou use Guardar para revisão.`)
 }
 
-function target(database: SqliteDatabase, batchId: string, documentId: string, itemNumber: string) {
+function documentTarget(database: SqliteDatabase, batchId: string, documentId: string, itemNumber?: string) {
   const organization = new SqliteOrganizationRepository(database).findSingle()
   const batches = new SqliteBatchRepository(database)
   const batch = batches.findById(batchId)
   if (!organization || !batch || batch.organizationId !== organization.id) throw new Error('Lote não encontrado.')
   const document = batches.listNormalizedDocuments(batchId).find(entry => entry.id === documentId)
-  const item = document?.normalized.items.find(entry => entry.itemNumber === itemNumber)
-  if (!document || !item) throw new Error('Item não encontrado neste lote.')
+  if (!document) throw new Error(itemNumber === undefined ? 'Nota não encontrada neste lote.' : 'Item não encontrado neste lote.')
   const evidence = readDocumentaryIndex(database)
   const documentary = documentaryState(evidence, document)
-  const externalBlock = documentFiscalBlock(effectiveProcessingDocument(evidence, document), batches.listDocumentArtifacts(batchId))
-    ?? (documentary.canceled ? documentary.reason : undefined)
+  const documentBlock = documentFiscalBlock(effectiveProcessingDocument(evidence, document), batches.listDocumentArtifacts(batchId))
+  return { document, documentBlock, documentary, batch, companyCnpj: analyzedCompanyCnpj(database, document) }
+}
+
+function target(database: SqliteDatabase, batchId: string, documentId: string, itemNumber: string) {
+  const result = documentTarget(database, batchId, documentId, itemNumber)
+  const item = result.document.normalized.items.find(entry => entry.itemNumber === itemNumber)
+  if (!item) throw new Error('Item não encontrado neste lote.')
+  const externalBlock = result.documentBlock ?? (result.documentary.canceled ? result.documentary.reason : undefined)
     ?? (!isCalculationEligibleCfop(item.cfop) ? calculationCfopExclusionReason : undefined)
-  return { document, item, externalBlock, batch, companyCnpj: analyzedCompanyCnpj(database, document) }
+  return { ...result, item, externalBlock }
+}
+
+function withPurchaseDecision(memory: CalculationMemory, decision: DocumentPurchaseDecision, nfe: NormalizedNfe): CalculationMemory {
+  return { ...memory, inputs: [...memory.inputs, {
+    name: PURCHASE_DECISION_INPUT, value: decision, source: 'USER/document_purchase',
+    treatment: decision === 'OTHER' ? 'EXCLUDED' : 'INCLUDED',
+  }, { name: 'xmlFinalConsumerIndicator', value: nfe.finalConsumerIndicator ?? 'ABSENT', source: 'XML/indFinal', treatment: 'UNDECIDED' }] }
+}
+
+function automaticMemoryWithAllocation(memory: CalculationMemory, allocationSteps: CalculationMemory['steps']): CalculationMemory {
+  return { ...memory, steps: [...allocationSteps, ...memory.steps], inputs: memory.inputs.map(input =>
+    allocationSteps.some(step => step.inputs.field === input.name) ? { ...input, source: 'ALLOCATION/document_total' } : input) }
+}
+
+export function saveDocumentPurchaseDecision(database: SqliteDatabase, input: SaveDocumentPurchaseDecisionInput): void {
+  const { batchId, documentId, requestId, expectedRunId, decision } = input
+  const { document, documentBlock, documentary, companyCnpj } = documentTarget(database, batchId, documentId)
+  const repository = new SqliteCalculationRepository(database)
+  const existing = repository.findByRequest(requestId, documentId)
+  if (existing) {
+    if (existing.previousRunId !== expectedRunId || readDocumentPurchaseDecision(existing.items[0]?.memory) !== decision) {
+      throw new Error('Esta solicitação já foi usada com outra destinação.')
+    }
+    return
+  }
+  const block = documentBlock ?? documentary.reason
+  if (block) throw new Error(block)
+  const nfe = document.normalized
+  if (!nfe.items.some(item => canReviewPurchaseItem(nfe, item, companyCnpj))) throw new Error('Esta nota está fora da revisão de compras para revenda.')
+  const latest = repository.latestByDocument(documentId)
+  if (latest?.id !== expectedRunId) throw new Error('A nota foi atualizada em outra tela. Reabra o lote antes de classificar.')
+
+  let allocations: ReturnType<typeof allocatedDocument> | undefined
+  let allocationIssue: string | undefined
+  if (decision === 'RESALE') {
+    try { allocations = allocatedDocument(nfe) }
+    catch (cause) { allocationIssue = cause instanceof Error ? cause.message : 'O rateio dos valores da nota não está disponível.' }
+  }
+  const items = nfe.items.map(item => {
+    const allocated = allocations?.get(item.itemNumber)
+    let memory: CalculationMemory
+    if (decision === 'OTHER') memory = pendingCalculation('UNSUPPORTED', OTHER_PURCHASE_REASON)
+    else if (!canReviewPurchaseItem(nfe, item, companyCnpj)) memory = pendingCalculation('UNSUPPORTED',
+      paranaInterstateEntryExclusionReason(nfe, item.cfop, companyCnpj) ?? 'Item fora do total da NF-e.')
+    else if (!allocated) memory = pendingCalculation('PENDING_DATA', allocationIssue ?? 'O rateio dos valores do item não está disponível.')
+    else {
+      const result = calculateAutomaticItem(nfe, allocated.item, companyCnpj, true)
+      memory = result ? automaticMemoryWithAllocation(result, allocated.steps)
+        : pendingCalculation('PENDING_RULE', 'Os dados do XML e as regras disponíveis não permitem calcular este item automaticamente.')
+    }
+    return { itemNumber: item.itemNumber, memory: withPurchaseDecision(memory, decision, nfe) }
+  })
+  repository.save({ batchId, documentId, requestId, engineVersion: AUTOMATIC_CATALOG_VERSION, items,
+    ...(latest ? { previousRunId: latest.id } : {}) })
 }
 
 function analyzedCompanyCnpj(database: SqliteDatabase, document: NormalizedFiscalDocumentRecord): string | undefined {
@@ -150,6 +212,7 @@ function matchingBatchTargets(database: SqliteDatabase, batchId: string, source:
     const block = documentFiscalBlock(effectiveProcessingDocument(evidence,document),artifacts) ?? (documentaryState(evidence,document).canceled ? 'Documento cancelado.' : undefined)
     if (block) continue
     const latest = repository.latestByDocument(document.id)
+    if (readDocumentPurchaseDecision(latest?.items[0]?.memory)) continue
     for (const item of document.normalized.items) {
       const isSource = document.id === source.id && item.itemNumber === sourceItem.itemNumber
       const previous = latest?.items.find(entry=>entry.itemNumber === item.itemNumber)?.memory
@@ -212,6 +275,13 @@ export function getItemFiscalContext(database: SqliteDatabase, batchId: string, 
   const run = new SqliteCalculationRepository(database).latestByDocument(documentId)
   const rawSaved = run?.items.find(entry => entry.itemNumber === itemNumber)?.memory
   const saved = rawSaved ? { ...fiscalCalculationView(rawSaved), schemaVersion: 1 as const } : undefined
+  const decision = readDocumentPurchaseDecision(saved)
+  if (decision && saved && run) return {
+    answers: decision === 'RESALE' ? CONFIRMED_RESALE_ANSWERS : {}, questions: [], xmlFacts: [], runId: run.id,
+    ...(externalBlock || decision === 'OTHER' ? { blockedReason: externalBlock ?? OTHER_PURCHASE_REASON } : {}),
+    ...(isAutomaticCalculation(saved) ? { automaticCalculationNotice: automaticCalculationDescription(saved) } : {}),
+    calculation: { ...saved, runId: run.id, engineVersion: run.engineVersion },
+  }
   const state = reuseState(database, document, item, batch.receivedAt)
   const context = buildItemFiscalReviewContext(document.normalized, item, saved, run?.id, externalBlock, companyCnpj)
   const matching = noteAnswerSharingAvailable(context) ? matchingNoteItems(document.normalized, item, run?.items, externalBlock, companyCnpj, context.answers) : []
@@ -240,6 +310,9 @@ export function getItemFiscalContext(database: SqliteDatabase, batchId: string, 
 }
 
 export function saveItemFiscalAnswers(database: SqliteDatabase, input: SaveItemFiscalAnswersInput): ItemFiscalContext {
+  if (readDocumentPurchaseDecision(new SqliteCalculationRepository(database).latestByDocument(input.documentId)?.items[0]?.memory)) {
+    throw new Error('A destinação desta nota já foi definida. Altere a classificação no nível da nota.')
+  }
   if (input.calculationMode === 'XML' || input.calculationMode === 'AUTOMATIC') return saveItemXmlCalculation(database, input)
   if (input.reuseScope === 'MATCHING_BATCH_ITEMS') return saveBatchFiscalAnswers(database,input)
   const validatedAnswers = validateItemFiscalAnswers(input.answers)
@@ -366,6 +439,7 @@ export function applyReusableFiscalAnswers(database: SqliteDatabase, batchId: st
     if (block) continue
     if (document.normalized.items.every(item => paranaInterstateEntryExclusionReason(document.normalized,item.cfop,companyCnpj))) continue
     const latest = repository.latestByDocument(document.id)
+    if (readDocumentPurchaseDecision(latest?.items[0]?.memory)) continue
     let changed = 0
     const items = document.normalized.items.map(item => {
       const previous = latest?.items.find(entry => entry.itemNumber === item.itemNumber)?.memory
@@ -408,30 +482,33 @@ export function applyAutomaticXmlCalculations(database: SqliteDatabase, batchId:
   for (const document of batches.listNormalizedDocuments(batchId)) {
     const companyCnpj = analyzedCompanyCnpj(database, document)
     if (!companyCnpj || ![document.normalized.issuer.taxId, document.normalized.recipient?.taxId].includes(companyCnpj)) continue
+    const documentary = documentaryState(evidence, document)
     const block = documentFiscalBlock(effectiveProcessingDocument(evidence, document), batches.listDocumentArtifacts(batchId))
-      ?? (documentaryState(evidence, document).canceled ? 'Documento cancelado.' : undefined)
+      ?? (documentary.canceled ? 'Documento cancelado.' : undefined)
     if (block) continue
     if (document.normalized.items.every(item => paranaInterstateEntryExclusionReason(document.normalized,item.cfop,companyCnpj))) continue
     const latest = repository.latestByDocument(document.id)
+    const decision = readDocumentPurchaseDecision(latest?.items[0]?.memory)
+    if (decision === 'OTHER' || (decision === 'RESALE' && documentary.reason)) continue
     let changed = false
     let allocations: ReturnType<typeof allocatedDocument>
     try { allocations = allocatedDocument(document.normalized) } catch { continue }
     const items = document.normalized.items.map(item => {
       const previous = latest?.items.find(entry => entry.itemNumber === item.itemNumber)?.memory
+      if (decision === 'RESALE' && previous && !canReviewPurchaseItem(document.normalized, item, companyCnpj)) return { itemNumber: item.itemNumber, memory: previous }
       if (previous && (!isAutomaticCalculation(previous) && (previous.status === 'CALCULATED'
         || previous.inputs.some(input => ['answerRequestId', 'reuseDefinitionId'].includes(input.name)))
         || previous.inputs.some(input => input.name === 'answerCalculationMode') && !(documentaryTaxReview(previous) && previous.result))) return { itemNumber: item.itemNumber, memory: previous }
       const allocated = allocations.get(item.itemNumber)!
-      const memory = calculateAutomaticItem(document.normalized, allocated.item, companyCnpj)
+      const memory = calculateAutomaticItem(document.normalized, allocated.item, companyCnpj, decision === 'RESALE')
       if (previous && isAutomaticCalculation(previous) && memory
         && previous.inputs.find(input => ['automaticXmlCalculation', 'automaticCatalogCalculation'].includes(input.name))?.value
           === memory.inputs.find(input => ['automaticXmlCalculation', 'automaticCatalogCalculation'].includes(input.name))?.value) return { itemNumber: item.itemNumber, memory: previous }
       if (memory) {
         changed = true
         if (memory.status === 'CALCULATED' && !memory.additionalComponents?.some(component => component.status !== 'CALCULATED')) calculated++
-        return { itemNumber: item.itemNumber, memory: { ...memory,
-          steps: [...allocated.steps, ...memory.steps], inputs: memory.inputs.map(input =>
-            allocated.steps.some(step => step.inputs.field === input.name) ? { ...input, source: 'ALLOCATION/document_total' } : input) } }
+        const result = automaticMemoryWithAllocation(memory, allocated.steps)
+        return { itemNumber: item.itemNumber, memory: decision ? withPurchaseDecision(result, decision, document.normalized) : result }
       }
       return { itemNumber: item.itemNumber, memory: previous ?? memorySnapshot(buildItemFiscalContext(document.normalized, item, {}, undefined, undefined, block, companyCnpj).calculation) }
     })

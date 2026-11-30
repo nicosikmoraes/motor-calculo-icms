@@ -2,9 +2,10 @@ import { paranaInterstateEntryExclusionReason, type NormalizedNfe, type Normaliz
 import { addDecimals, compareDecimals, multiplyDecimals, divideDecimals, roundMoney, subtractDecimals, pendingCalculation, paranaFcpStCoverage, specificStSector, type CalculationMemory, type CalculationComponentMemory } from '@motor/tax-engine'
 import type { ItemFiscalAnswers } from '@motor/contracts'
 import { purchaseStScope, buildPurchaseStContext } from './purchase-st-context'
+import { CONFIRMED_RESALE_ANSWERS, PURCHASE_DESTINATION_PENDING } from './purchase-destination-policy'
 
 /** Estimativa da entrada: não atesta ausência de pagamento anterior ou condições comerciais não contidas no XML. */
-export function calculateAutomaticInterstateEntry(nfe: NormalizedNfe, item: NormalizedNfeItem, companyCnpj?: string): CalculationMemory | undefined {
+export function calculateAutomaticInterstateEntry(nfe: NormalizedNfe, item: NormalizedNfeItem, companyCnpj?: string, resaleConfirmed = false): CalculationMemory | undefined {
   if (paranaInterstateEntryExclusionReason(nfe, item.cfop, companyCnpj)) return undefined
   const marker = { name: 'automaticCatalogCalculation', value: 'XML_CATALOG_3', source: 'DERIVED/INTERSTATE_XML_AND_PR_RULE', treatment: 'INCLUDED' as const }
   const purpose = { name: 'calculationPurpose', value: 'INTERSTATE_ENTRY_ST_ESTIMATE', source: 'USER_POLICY/INTERSTATE_PURCHASES_PR', treatment: 'INCLUDED' as const }
@@ -18,7 +19,7 @@ export function calculateAutomaticInterstateEntry(nfe: NormalizedNfe, item: Norm
     if (!tax) return pending('O XML não informa o grupo de ICMS do produto.')
     // Retenção e destaque existentes seguem para conferência antes de qualquer estimativa nova.
     if (['10','60'].includes(tax.cst ?? '') || ['201','202','203','500'].includes(tax.csosn ?? '') || [tax.stAmount, tax.stBaseAmount, tax.retainedStAmount].some(v=>v !== undefined && compareDecimals(v,'0')>0)) return undefined
-    if (nfe.finalConsumerIndicator !== '0') return pending('O XML indica consumidor final. Confirme a destinação: revenda com divergência documental justificada, ou uso/ativo para avaliar DIFAL.')
+    if (nfe.finalConsumerIndicator !== '0' && !resaleConfirmed) return pending(PURCHASE_DESTINATION_PENDING)
     if (buyer.stateRegistrationIndicator !== '1') return pending('Confirme a condição de contribuinte do comprador antes da ST de operações subsequentes.')
     if (!['6101','6102','6106','2101','2102','2106'].includes(item.cfop ?? '')) return pending('O CFOP desta operação exige enquadramento específico; a estimativa de ST atende compras para revenda sem retenção anterior.', 'PENDING_RULE')
     const simple = supplier.taxRegimeCode === '1'
@@ -43,7 +44,7 @@ export function calculateAutomaticInterstateEntry(nfe: NormalizedNfe, item: Norm
       if (simple || tax.baseAmount === undefined || compareDecimals(net,tax.baseAmount)!==0 || tax.amount === undefined || compareDecimals(roundMoney(divideDecimals(multiplyDecimals(net,ownRate),'100')),tax.amount)!==0) return pending('O desconto do XML não reconcilia com a base e o ICMS próprio. Confirme se é incondicional antes da ST por MVA.')
       discountTreatment='UNCONDITIONAL'
     }
-    const answers: ItemFiscalAnswers = { entryMethod:'ICMS_ST', destination:'RESALE', destinationBasis:'ASSUMED_RESALE', stApplicableConfirmed:true,
+    const answers: ItemFiscalAnswers = { entryMethod:'ICMS_ST', ...(resaleConfirmed ? CONFIRMED_RESALE_ANSWERS : { destination:'RESALE', destinationBasis:'ASSUMED_RESALE' }), stApplicableConfirmed:true,
       stBuyerLiabilityConfirmed:true, stMvaFallbackConfirmed:true, stSimpleDeductionConfirmed:true,
       stMvaMode:simple?'CATALOG_ORIGINAL':'CATALOG_INTERSTATE', stInternalRate:cosmetics?'23':'19.5', stOwnOperationRate:ownRate,
       fcpStApplicableConfirmed:fcp, stInternalRateIncludesFcp:false, ...(discountTreatment?{discountTreatment}:{}) }

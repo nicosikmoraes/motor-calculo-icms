@@ -23,7 +23,8 @@ export function buildEntryAssessment(report: ReportData) {
   const noDebit: EntryAssessmentIssue[] = []
   for (const item of report.items) {
     const doc = documents.get(item.documentId)
-    if (!doc || !item.cfop?.startsWith('6') || !doc.companyCnpj || doc.recipientTaxId !== doc.companyCnpj || doc.issuerTaxId === doc.companyCnpj) continue
+    if (!doc || doc.purchaseReview?.decision === 'OTHER' || !item.cfop?.startsWith('6') || !doc.companyCnpj
+      || doc.recipientTaxId !== doc.companyCnpj || doc.issuerTaxId === doc.companyCnpj) continue
     const method = entryMethod(item)
     if (method === 'NO_DEBIT') {
       const entry = evidence.get(JSON.stringify([item.documentId, item.itemNumber, 'ICMS_ENTRY']))

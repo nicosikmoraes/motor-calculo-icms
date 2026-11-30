@@ -4,12 +4,13 @@ import { documentaryTaxReview, itemCalculationStatus, itemCalculationComponents,
 import { desktopErrorMessage, RendererErrorMessage } from '../../concerns/ipc/error-messages'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
-import type { BatchDetail, FiscalProfileSummary, FiscalItemSummary, FiscalDocumentSummary } from '@motor/contracts'
+import type { BatchDetail, DocumentPurchaseDecision, FiscalProfileSummary, FiscalItemSummary, FiscalDocumentSummary } from '@motor/contracts'
 import ItemClassificationDetails from '../../components/fiscal/ItemClassificationDetails.vue'
 import RuleAssessmentDetails from '../../components/fiscal/RuleAssessmentDetails.vue'
 import CalculationMemoryDetails from '../../components/fiscal/CalculationMemoryDetails.vue'
 import BatchConsolidationSummary from '../../components/batches/BatchConsolidationSummary.vue'
 import ItemFiscalQuestions from '../../components/fiscal/ItemFiscalQuestions.vue'
+import DocumentPurchaseReview from '../../components/fiscal/DocumentPurchaseReview.vue'
 import { useWorkspaceStore } from '../../stores/workspace'
 
 const route = useRoute()
@@ -38,6 +39,8 @@ const reviewItems = computed(() => detail.value?.documents.flatMap(document => d
   .map(item => ({ document, item }))) ?? [])
 const reviewMode = ref<'pending' | 'divergent' | 'documentary'>('pending')
 const reviewReason = ref('')
+const documentsNeedingDecision = computed(() => detail.value?.documents
+  .filter(document => document.purchaseReview?.editable && !document.purchaseReview.decision) ?? [])
 const missingCalculationItems = computed(() => reviewItems.value.filter(entry => !hasSavedCalculation(entry.item) && !documentaryTaxReview(entry.item.calculation)))
 const documentaryItems = computed(() => reviewItems.value.filter(entry => documentaryTaxReview(entry.item.calculation)))
 const calculatedDivergentItems = computed(() => reviewItems.value.filter(entry => hasSavedCalculation(entry.item) && isDivergent(entry.item)))
@@ -46,7 +49,9 @@ function exceptionReason(item: FiscalItemSummary): string {
   return itemCalculationComponents(item.calculation).find(component => component.status !== 'CALCULATED')?.reason
     ?? item.calculation.reason ?? 'Valores calculados diferentes dos informados no XML'
 }
-const reviewModeItems = computed(() => reviewMode.value === 'pending' ? missingCalculationItems.value : reviewMode.value === 'documentary' ? documentaryItems.value : calculatedDivergentItems.value)
+const remainingCalculationItems = computed(() => missingCalculationItems.value.filter(({ document }) =>
+  !document.purchaseReview?.editable || document.purchaseReview.decision))
+const reviewModeItems = computed(() => reviewMode.value === 'pending' ? remainingCalculationItems.value : reviewMode.value === 'documentary' ? documentaryItems.value : calculatedDivergentItems.value)
 const reviewReasonGroups = computed(() => {
   const groups = new Map<string, number>()
   for (const entry of reviewModeItems.value) { const reason = exceptionReason(entry.item); groups.set(reason, (groups.get(reason) ?? 0) + 1) }
@@ -119,6 +124,42 @@ async function handleFiscalSaved(outcome: { status: string; message: string; div
     }
   } catch (cause) {
     error.value = desktopErrorMessage(cause, 'As respostas foram salvas, mas não foi possível atualizar a lista. Reabra o lote para consultar o resultado.')
+  }
+}
+
+async function decidePurchase(document: FiscalDocumentSummary, decision: DocumentPurchaseDecision): Promise<void> {
+  if (!detail.value || !document.purchaseReview?.editable || batchActionBusy.value) return
+  const batchId = detail.value.batch.id
+  saving.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const expectedRunId = document.purchaseReview.runId
+    await window.desktopApi.saveDocumentPurchaseDecision({
+      batchId, documentId: document.id, decision, requestId: crypto.randomUUID(),
+      ...(expectedRunId ? { expectedRunId } : {}),
+    })
+    if (String(route.params.id) !== batchId) return
+    noticePending.value = false
+    notice.value = decision === 'OTHER' ? `NF-e ${document.number} marcada como Outro tipo e retirada do cálculo.`
+      : `NF-e ${document.number} marcada como Revenda. Cálculo automático executado.`
+  } catch (cause) {
+    if (String(route.params.id) === batchId) error.value = desktopErrorMessage(cause, 'Não foi possível classificar a nota.')
+  } finally {
+    try {
+      if (String(route.params.id) === batchId) {
+        await loadDetail()
+        const updated = detail.value?.documents.find(entry => entry.id === document.id)
+        if (notice.value && updated?.purchaseReview?.decision === 'RESALE' && decision === 'RESALE') {
+          noticePending.value = updated.items.some(item => isEligibleItem(item) && !hasSavedCalculation(item))
+          notice.value = `NF-e ${document.number} marcada como Revenda. ${noticePending.value ? 'Há itens sem cálculo automático.' : 'Cálculo automático concluído.'}`
+        }
+      }
+    } catch (cause) {
+      if (!error.value) error.value = desktopErrorMessage(cause, 'Não foi possível atualizar a lista de notas. Reabra o lote para consultar o resultado.')
+    } finally {
+      saving.value = false
+    }
   }
 }
 
@@ -268,6 +309,8 @@ function documentReviewCount(document: FiscalDocumentSummary): number {
 }
 function documentState(document: FiscalDocumentSummary): string {
   if (!document.eligibleForProcessing) return 'Pendente'
+  if (document.purchaseReview?.decision === 'OTHER') return 'Outro tipo · sem cálculo'
+  if (document.purchaseReview?.editable && !document.purchaseReview.decision) return 'Confirmar destinação'
   const eligible = document.items.filter(isEligibleItem)
   if (!eligible.length) return 'Fora da entrada interestadual'
   const reviewCount = documentReviewCount(document)
@@ -297,12 +340,18 @@ const visibleDocuments = computed(() => {
       || (documentFilter.value === 'eligibleCfop' && document.items.some(isEligibleItem))
       || (documentFilter.value === 'calculated' && document.items.some(hasSavedCalculation))
       || (documentFilter.value === 'pending' && document.items.some(i => isEligibleItem(i) && !hasSavedCalculation(i)))
+      || (documentFilter.value === 'other' && document.purchaseReview?.decision === 'OTHER')
       || (documentFilter.value === 'divergent' && document.items.some(isDivergent))
     return matchesSearch && matchesFilter
   }) ?? []
 })
 function showDocuments(filter = 'all'): void {
   search.value = ''; documentFilter.value = filter; activePanel.value = 'documents'
+}
+function showDocument(document: FiscalDocumentSummary): void {
+  showDocuments()
+  openDocuments.value.add(document.id)
+  void nextTick(() => window.document.getElementById(`nota-${document.id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
 }
 function showItem(document: FiscalDocumentSummary, item: FiscalItemSummary): void {
   showDocuments()
@@ -374,24 +423,24 @@ watch(() => route.params.id, () => {
       <div class="batch-metrics" aria-label="Situação dos itens">
         <button class="card metric" @click="showDocuments()"><span class="metric-caption">Documentos fiscais<span class="metric-symbol" aria-hidden="true">▤</span></span><strong>{{ detail.batch.totalDocuments }}</strong><small>{{ itemCount }} itens neste lote</small></button>
         <button class="card metric" @click="showDocuments('calculated')"><span class="metric-caption">Itens calculados<span class="metric-symbol green" aria-hidden="true">✓</span></span><strong>{{ calculatedCount }}<span class="metric-denominator"> / {{ eligibleItemCount }}</span></strong><small>{{ calculatedPercent }}% dos itens elegíveis com cálculo salvo</small></button>
-        <button class="card metric" @click="activePanel = 'pending'"><span class="metric-caption">Itens sem cálculo<span class="metric-symbol amber" aria-hidden="true">!</span></span><strong>{{ missingCalculationItems.length }}</strong><small>{{ documentaryItems.length }} sem apuração · {{ calculatedDivergentItems.length }} com divergência</small></button>
+        <button class="card metric" @click="reviewMode = 'pending'; activePanel = 'pending'"><span class="metric-caption">Notas para classificar<span class="metric-symbol amber" aria-hidden="true">!</span></span><strong>{{ documentsNeedingDecision.length }}</strong><small>{{ remainingCalculationItems.length }} itens aguardam cálculo</small></button>
         <button class="card metric" @click="showDocuments('divergent')"><span class="metric-caption">Itens com divergência<span class="metric-symbol rose" aria-hidden="true">≠</span></span><strong>{{ divergentCount }}</strong><small>Base ou ICMS acima da tolerância</small></button>
       </div>
 
       <nav class="detail-navigation" aria-label="Áreas do lote">
         <button :aria-pressed="activePanel === 'overview'" :class="{ active: activePanel === 'overview' }" @click="activePanel = 'overview'">Resumo</button>
         <button :aria-pressed="activePanel === 'documents'" :class="{ active: activePanel === 'documents' }" @click="activePanel = 'documents'">Notas e itens <span>{{ detail.documents.length }}</span></button>
-        <button :aria-pressed="activePanel === 'pending'" :class="{ active: activePanel === 'pending' }" @click="activePanel = 'pending'">Conferência <span>{{ reviewItems.length }}</span></button>
+        <button :aria-pressed="activePanel === 'pending'" :class="{ active: activePanel === 'pending' }" @click="activePanel = 'pending'">Conferência <span>{{ documentsNeedingDecision.length + remainingCalculationItems.length + documentaryItems.length + calculatedDivergentItems.length }}</span></button>
         <button :aria-pressed="activePanel === 'files'" :class="{ active: activePanel === 'files' }" @click="activePanel = 'files'">Arquivos e eventos</button>
       </nav>
 
       <section v-show="activePanel === 'overview'" class="panel-stack" aria-label="Resumo do lote">
         <article class="card analysis-progress">
-          <div class="progress-copy"><span class="section-kicker">Andamento da análise</span><h3>{{ reviewItems.length ? 'Continue a conferência dos itens' : calculatedCount ? 'Confira os resultados salvos' : 'Consulte a situação dos documentos' }}</h3>
-            <p>{{ calculatedCount }} itens calculados, {{ missingCalculationItems.length }} sem cálculo, {{ documentaryItems.length }} com tratamento documental sem apuração e {{ calculatedDivergentItems.length }} calculados com divergências. {{ excludedEntryCount }} itens fora das compras interestaduais para o Paraná ficam fora do cálculo e dos totais. O cálculo usa XML, MVA e alíquotas da regra aplicável; as premissas ficam na memória.</p>
+          <div class="progress-copy"><span class="section-kicker">Andamento da análise</span><h3>{{ documentsNeedingDecision.length || reviewItems.length ? 'Continue a conferência do lote' : calculatedCount ? 'Confira os resultados salvos' : 'Consulte a situação dos documentos' }}</h3>
+            <p>{{ calculatedCount }} itens calculados, {{ documentsNeedingDecision.length }} notas para classificar, {{ remainingCalculationItems.length }} itens sem cálculo, {{ documentaryItems.length }} com tratamento documental sem apuração e {{ calculatedDivergentItems.length }} calculados com divergências. {{ excludedEntryCount }} itens ficaram fora do cálculo e dos totais. O cálculo usa XML, MVA e alíquotas da regra aplicável; as premissas ficam na memória.</p>
             <div class="progress-track" role="progressbar" aria-label="Itens com cálculo salvo" :aria-valuenow="calculatedCount" :aria-valuemax="Math.max(eligibleItemCount, 1)" aria-valuemin="0"><span :style="{ width: `${calculatedPercent}%` }"></span></div>
           </div>
-          <button v-if="reviewItems.length" class="button secondary" @click="activePanel = 'pending'">Conferir e calcular</button>
+          <button v-if="documentsNeedingDecision.length || reviewItems.length" class="button secondary" @click="activePanel = 'pending'">Conferir e calcular</button>
           <button v-else class="button secondary" @click="showDocuments()">Ver notas e itens</button>
         </article>
         <div v-if="detail.consolidation" class="consolidation-area"><BatchConsolidationSummary :summary="detail.consolidation" /></div>
@@ -406,17 +455,18 @@ watch(() => route.params.id, () => {
 
       <section v-show="activePanel === 'documents'" class="panel-stack" aria-label="Notas e itens">
         <div class="section-heading"><div><h3>Documentos fiscais</h3><p>Localize uma nota e expanda seus itens para conferir valores, respostas e memória.</p></div><span class="badge badge-neutral">{{ visibleDocuments.length }} de {{ detail.documents.length }} notas</span></div>
-        <div class="card document-toolbar"><label class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input v-model="search" aria-label="Buscar notas e produtos" placeholder="Buscar por nota, produto, chave ou empresa"></label><label class="filter-field"><span>Situação dos itens</span><select v-model="documentFilter" aria-label="Filtrar documentos por situação"><option value="all">Todos os documentos</option><option value="eligibleCfop">Compras de outros estados para o PR</option><option value="pending">Sem cálculo / sem apuração</option><option value="divergent">Com divergência</option><option value="calculated">Com itens calculados</option></select></label></div>
+        <div class="card document-toolbar"><label class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input v-model="search" aria-label="Buscar notas e produtos" placeholder="Buscar por nota, produto, chave ou empresa"></label><label class="filter-field"><span>Situação dos itens</span><select v-model="documentFilter" aria-label="Filtrar documentos por situação"><option value="all">Todos os documentos</option><option value="other">Outro tipo</option><option value="eligibleCfop">Compras de outros estados para o PR</option><option value="pending">Sem cálculo / sem apuração</option><option value="divergent">Com divergência</option><option value="calculated">Com itens calculados</option></select></label></div>
         <details v-for="document in visibleDocuments" :key="document.id" :id="`nota-${document.id}`" class="card document-card" :open="openDocuments.has(document.id)" @toggle="($event.target as HTMLDetailsElement).open ? openDocuments.add(document.id) : openDocuments.delete(document.id)">
-          <summary class="document-heading"><span class="document-icon" aria-hidden="true">▤</span><div class="document-title"><strong>NF-e {{ document.number }} <span>Série {{ document.series }}</span></strong><small>{{ document.issuerName || document.issuerTaxId || document.companyName || 'Emitente não informado' }}</small></div><span class="document-counts"><span>{{ document.items.length }} produtos</span><span>{{ documentCalculated(document) }} calculados</span></span><span class="badge" :class="!document.eligibleForProcessing || documentReviewCount(document) ? 'badge-amber' : documentState(document) === 'Calculada' ? 'badge-green' : 'badge-blue'">{{ documentState(document) }}</span><span class="document-chevron" aria-hidden="true">⌄</span></summary>
+          <summary class="document-heading"><span class="document-icon" aria-hidden="true">▤</span><div class="document-title"><strong>NF-e {{ document.number }} <span>Série {{ document.series }}</span></strong><small>{{ document.issuerName || document.issuerTaxId || document.companyName || 'Emitente não informado' }}</small></div><span class="document-counts"><span>{{ document.items.length }} produtos</span><span>{{ documentCalculated(document) }} calculados</span></span><span class="badge" :class="!document.eligibleForProcessing || (document.purchaseReview && !document.purchaseReview.decision) || documentReviewCount(document) ? 'badge-amber' : documentState(document) === 'Calculada' ? 'badge-green' : 'badge-blue'">{{ documentState(document) }}</span><span class="document-chevron" aria-hidden="true">⌄</span></summary>
           <div class="document-body"><div class="document-context"><span>{{ document.companyName || 'Empresa não identificada' }}</span><span>{{ dateTime(document.issuedAt) }} · {{ environment(document.environmentCode) }}</span></div>
             <p v-if="document.pendingReason" class="inline-notice">{{ document.pendingReason }}</p>
             <p v-if="document.conflictResolution" class="inline-notice">{{ document.conflictResolution.reason }} <RouterLink class="text-button" :to="{ path: '/conflitos-notas', query: { key: document.accessKey } }">Comparar versões e decisões</RouterLink></p>
             <p v-if="document.documentaryReason" class="inline-notice">{{ document.documentaryReason }} <RouterLink class="text-button" :to="{ path: '/revisao-documental', query: { key: document.accessKey } }">Revisar eventos</RouterLink></p>
             <p v-else-if="document.documentaryStatus === 'CCE_APPROVED'" class="inline-notice">CC-e revisada: uso do XML original autorizado. <RouterLink class="text-button" :to="{ path: '/revisao-documental', query: { key: document.accessKey } }">Ver decisões</RouterLink></p>
+            <DocumentPurchaseReview v-if="document.purchaseReview" class="document-purchase-review" :review="document.purchaseReview" :disabled="batchActionBusy" @decide="decidePurchase(document, $event)" />
             <div class="document-products">
             <article v-for="item in document.items" :key="item.itemNumber" :id="`item-${document.id}-${item.itemNumber}`" class="fiscal-item" :class="{ 'item-focused': focusedItem === `item-${document.id}-${item.itemNumber}` }">
-              <div class="item-heading"><span class="item-number">{{ item.itemNumber }}</span><div><h4>{{ item.description || item.supplierProductCode || 'Produto sem descrição' }}</h4><p>{{ item.supplierProductCode ? `Código ${item.supplierProductCode} · ` : '' }}NCM {{ item.ncm || '—' }} · CFOP {{ item.cfop || '—' }}</p></div><span class="badge" :class="hasSavedCalculation(item) ? 'badge-green' : !isEligibleItem(item) ? 'badge-neutral' : itemCalculationStatus(item.calculation) === 'UNSUPPORTED' ? 'badge-neutral' : 'badge-amber'">{{ calculationLabel(item) }}</span><span v-if="isDivergent(item)" class="badge badge-rose">Divergência</span></div>
+              <div class="item-heading"><span class="item-number">{{ item.itemNumber }}</span><div><h4>{{ item.description || item.supplierProductCode || 'Produto sem descrição' }}</h4><p>{{ item.supplierProductCode ? `Código ${item.supplierProductCode} · ` : '' }}NCM {{ item.ncm || '—' }} · CFOP {{ item.cfop || '—' }}</p></div><span class="badge" :class="hasSavedCalculation(item) ? 'badge-green' : !isEligibleItem(item) ? 'badge-neutral' : itemCalculationStatus(item.calculation) === 'UNSUPPORTED' ? 'badge-neutral' : 'badge-amber'">{{ document.purchaseReview?.decision === 'OTHER' ? 'Sem cálculo' : calculationLabel(item) }}</span><span v-if="isDivergent(item)" class="badge badge-rose">Divergência</span></div>
               <div class="item-values">
                 <div><span>Valor do produto</span><strong>{{ money(item.productAmount) }}</strong></div>
                 <div v-if="documentaryTaxReview(item.calculation)"><span>{{ documentaryTaxReview(item.calculation)?.kind === 'PREVIOUS_ST' ? 'ICMS-ST anterior informado no XML' : 'Destaque nesta NF-e' }}</span><strong>{{ documentaryTaxReview(item.calculation)?.kind === 'PREVIOUS_ST' ? money(documentaryTaxReview(item.calculation)?.reported.retainedStAmount) : 'Sem destaque' }}</strong></div><div v-else><span>{{ itemComponent(item) === 'ICMS_ENTRY' ? 'ICMS próprio na nota' : isIcmsSt(item) ? 'ICMS-ST declarado' : 'ICMS declarado' }}</span><strong>{{ money(isIcmsSt(item) ? item.declaredIcmsStAmount : item.declaredIcmsAmount) }}</strong></div>
@@ -427,7 +477,7 @@ watch(() => route.params.id, () => {
                 <span v-if="isEligibleItem(item) && item.calculation.deferredAmount !== undefined">ICMS diferido <b>{{ money(item.calculation.deferredAmount) }}</b></span>
                 <template v-if="item.calculation.additionalComponents?.some(component => component.component === 'FCP_ST') || item.declaredFcpStAmount !== undefined"><span>FCP-ST declarado <b>{{ money(item.declaredFcpStAmount) }}</b></span><span>FCP-ST calculado <b>{{ money(isEligibleItem(item) ? item.calculation.additionalComponents?.find(component => component.component === 'FCP_ST')?.result?.amount : undefined) }}</b></span></template>
               </div>
-              <details class="item-analysis" :open="focusedItem === `item-${document.id}-${item.itemNumber}`"><summary>Dados e memória de cálculo <span class="analysis-toggle" aria-hidden="true"></span></summary><div class="item-analysis-grid"><div class="item-analysis-block"><h5>Cálculo da operação</h5><p v-if="!isEligibleItem(item)" class="muted">{{ item.entryCalculationExclusionReason || 'Este item não corresponde a uma compra de outro estado destinada à empresa do Paraná.' }}</p><p v-else class="muted">Complete as respostas ou confira a memória do resultado.</p><ItemFiscalQuestions v-if="isEligibleItem(item)" :batch-id="detail.batch.id" :document-id="document.id" :item-number="item.itemNumber" @saved="handleFiscalSaved" /><CalculationMemoryDetails :calculation="item.calculation" /></div><div class="item-analysis-block"><h5>Cadastro e enquadramento</h5><p class="muted">Classificação e seleção de regras deste produto.</p><ItemClassificationDetails :item="item" /><RuleAssessmentDetails :assessment="item.ruleAssessment" :original-assessment="item.originalRuleAssessment" /><div v-if="document.companyId && document.issuerTaxId?.length === 14 && item.supplierProductCode && profilesByCompany[document.companyId]?.length" class="catalog-inline-action"><label>Perfil fiscal do produto<select v-model="selectedProfiles[itemKey(document, item)]"><option value="">Escolher perfil</option><option v-for="profile in profilesByCompany[document.companyId]" :key="profile.id" :value="profile.id">{{ profile.name }}</option></select></label><button class="button secondary" type="button" :disabled="saving || !selectedProfiles[itemKey(document, item)]" @click="linkItem(document, item)">Vincular</button></div></div></div></details>
+              <details class="item-analysis" :open="focusedItem === `item-${document.id}-${item.itemNumber}`"><summary>Dados e memória de cálculo <span class="analysis-toggle" aria-hidden="true"></span></summary><div class="item-analysis-grid"><div class="item-analysis-block"><h5>Cálculo da operação</h5><p v-if="!isEligibleItem(item)" class="muted">{{ item.entryCalculationExclusionReason || 'Este item não corresponde a uma compra de outro estado destinada à empresa do Paraná.' }}</p><ItemFiscalQuestions v-else-if="!document.purchaseReview" :batch-id="detail.batch.id" :document-id="document.id" :item-number="item.itemNumber" @saved="handleFiscalSaved" /><CalculationMemoryDetails :calculation="item.calculation" /></div><div class="item-analysis-block"><h5>Cadastro e enquadramento</h5><p class="muted">Classificação e seleção de regras deste produto.</p><ItemClassificationDetails :item="item" /><RuleAssessmentDetails :assessment="item.ruleAssessment" :original-assessment="item.originalRuleAssessment" /><div v-if="document.companyId && document.issuerTaxId?.length === 14 && item.supplierProductCode && profilesByCompany[document.companyId]?.length" class="catalog-inline-action"><label>Perfil fiscal do produto<select v-model="selectedProfiles[itemKey(document, item)]"><option value="">Escolher perfil</option><option v-for="profile in profilesByCompany[document.companyId]" :key="profile.id" :value="profile.id">{{ profile.name }}</option></select></label><button class="button secondary" type="button" :disabled="saving || !selectedProfiles[itemKey(document, item)]" @click="linkItem(document, item)">Vincular</button></div></div></div></details>
             </article>
             </div>
             <details class="document-identification"><summary>Identificação da nota e chave de acesso<span aria-hidden="true">⌄</span></summary><dl class="document-data"><div><dt>Empresa analisada</dt><dd>{{ document.companyName || '—' }}</dd></div><div><dt>Emitente</dt><dd>{{ document.issuerName || document.issuerTaxId || '—' }}</dd></div><div><dt>Destinatário</dt><dd>{{ document.recipientName || document.recipientTaxId || '—' }}</dd></div><div><dt>Emissão e ambiente</dt><dd>{{ dateTime(document.issuedAt) }} · {{ environment(document.environmentCode) }} · Modelo {{ document.model }}</dd></div><div class="access-key"><dt>Chave de acesso</dt><dd class="monospace">{{ document.accessKey }}</dd></div></dl></details>
@@ -437,23 +487,38 @@ watch(() => route.params.id, () => {
       </section>
 
       <section v-show="activePanel === 'pending'" class="panel-stack" aria-label="Pendências do lote">
-        <div class="section-heading"><div><h3>Conferência do lote</h3><p>Resolva o que impede o cálculo ou confira diferenças nos resultados que já foram calculados.</p></div><span class="badge badge-neutral">{{ calculatedCount }} concluídos</span></div>
+        <div class="section-heading"><div><h3>Conferência do lote</h3><p>Confirme a destinação das notas e consulte os resultados.</p></div><span class="badge badge-neutral">{{ calculatedCount }} itens calculados</span></div>
         <div class="card review-controls">
-          <div class="review-tabs" aria-label="Tipo de conferência"><button type="button" :aria-pressed="reviewMode === 'pending'" :class="{ active: reviewMode === 'pending' }" @click="reviewMode = 'pending'">Sem cálculo <span>{{ missingCalculationItems.length }}</span></button><button type="button" :aria-pressed="reviewMode === 'divergent'" :class="{ active: reviewMode === 'divergent' }" @click="reviewMode = 'divergent'">Calculados com divergência <span>{{ calculatedDivergentItems.length }}</span></button><button type="button" :aria-pressed="reviewMode === 'documentary'" :class="{ active: reviewMode === 'documentary' }" @click="reviewMode = 'documentary'">Sem apuração <span>{{ documentaryItems.length }}</span></button></div>
+          <div class="review-tabs" aria-label="Tipo de conferência"><button type="button" :aria-pressed="reviewMode === 'pending'" :class="{ active: reviewMode === 'pending' }" @click="reviewMode = 'pending'">Sem cálculo <span>{{ documentsNeedingDecision.length + remainingCalculationItems.length }}</span></button><button type="button" :aria-pressed="reviewMode === 'divergent'" :class="{ active: reviewMode === 'divergent' }" @click="reviewMode = 'divergent'">Calculados com divergência <span>{{ calculatedDivergentItems.length }}</span></button><button type="button" :aria-pressed="reviewMode === 'documentary'" :class="{ active: reviewMode === 'documentary' }" @click="reviewMode = 'documentary'">Sem apuração <span>{{ documentaryItems.length }}</span></button></div>
           <label v-if="reviewReasonGroups.length" class="review-reason-filter">Filtrar pelo motivo<select v-model="reviewReason"><option value="">Todos os motivos ({{ reviewModeItems.length }} itens)</option><option v-for="group in reviewReasonGroups" :key="group.reason" :value="group.reason">{{ group.count }} itens · {{ group.reason }}</option></select></label>
-          <p v-if="reviewMode === 'pending'">Este filtro reúne alertas parecidos, inclusive de produtos diferentes. Responder um item só atualiza outros quando você escolhe aplicar aos produtos equivalentes na etapa 3.</p>
-          <p>{{ reviewMode === 'documentary' ? 'O tratamento do XML foi identificado. Estes itens não têm imposto devido apurado e não são contabilizados como cálculos de valor zero.' : reviewMode === 'pending' ? 'O sistema identifica o motivo e prepara simulações quando há uma classificação sugerida. Confirme o que depende da operação; a revisão de um produto pode calcular automaticamente os equivalentes do lote.' : 'O cálculo destes itens está concluído. A diferença com o XML está preservada para conferência e não impede consultar ou exportar os valores.' }}</p>
+          <p>{{ reviewMode === 'pending' ? 'Escolha Revenda para calcular a nota automaticamente ou Outro tipo para retirá-la do cálculo.' : reviewMode === 'documentary' ? 'O tratamento do XML foi identificado. Estes itens estão sem imposto devido apurado.' : 'Confira as diferenças entre os resultados calculados e os valores do XML.' }}</p>
         </div>
+        <template v-if="reviewMode === 'pending'">
+          <article v-for="document in documentsNeedingDecision" :key="document.id" class="card pending-workspace">
+            <header class="pending-context">
+              <div>
+                <h4>NF-e {{ document.number }} · {{ document.items.length }} {{ document.items.length === 1 ? 'produto' : 'produtos' }}</h4>
+                <p>{{ document.issuerName || document.issuerTaxId || document.companyName }}</p>
+              </div>
+              <button type="button" class="text-button" @click="showDocument(document)">Ver nota completa</button>
+            </header>
+            <DocumentPurchaseReview v-if="document.purchaseReview" :review="document.purchaseReview" :disabled="batchActionBusy" @decide="decidePurchase(document, $event)" />
+          </article>
+        </template>
         <article v-if="currentFiscalItem" class="card pending-workspace">
           <header class="pending-context">
             <div><span class="section-kicker">Revisão {{ Math.min(fiscalIndex, fiscalPendingItems.length - 1) + 1 }} de {{ fiscalPendingItems.length }}</span><h4>NF-e {{ currentFiscalItem.document.number }} · Item {{ currentFiscalItem.item.itemNumber }}</h4><p class="review-product-name">{{ currentFiscalItem.item.description || currentFiscalItem.item.supplierProductCode || 'Produto sem descrição' }}</p><p>{{ currentFiscalItem.document.companyName || 'Empresa não informada' }}</p></div>
             <div class="review-navigation"><label>Escolher item<select v-model.number="fiscalIndex" aria-label="Escolher item para revisar"><option v-for="(entry, index) in fiscalPendingItems" :key="itemKey(entry.document, entry.item)" :value="index">NF {{ entry.document.number }} · Item {{ entry.item.itemNumber }} · {{ entry.item.supplierProductCode || entry.item.description }}</option></select></label><button type="button" class="text-button" @click="showItem(currentFiscalItem.document, currentFiscalItem.item)">Ver nota completa</button></div>
           </header>
           <div class="exception-context"><strong>{{ reviewMode === 'documentary' ? 'Tratamento identificado · imposto não apurado' : reviewMode === 'pending' ? 'Dados do item para conferência' : 'O cálculo já está concluído' }}</strong><p v-if="reviewMode === 'divergent'">Confira abaixo os valores e a origem da diferença com o XML.</p><div class="exception-facts"><span>CFOP {{ currentFiscalItem.item.cfop || '—' }}</span><span>NCM {{ currentFiscalItem.item.ncm || '—' }}</span></div></div>
-          <ItemFiscalQuestions :key="itemKey(currentFiscalItem.document, currentFiscalItem.item)" :batch-id="detail.batch.id" :document-id="currentFiscalItem.document.id" :item-number="currentFiscalItem.item.itemNumber" expanded @saved="handleFiscalSaved" />
-          <footer v-if="fiscalPendingItems.length > 1" class="pending-actions"><span>As respostas são enviadas ao confirmar o cálculo.</span><div><button type="button" class="button secondary" @click="fiscalIndex = (Math.min(fiscalIndex, fiscalPendingItems.length - 1) - 1 + fiscalPendingItems.length) % fiscalPendingItems.length">Anterior</button><button type="button" class="button secondary" @click="fiscalIndex = (Math.min(fiscalIndex, fiscalPendingItems.length - 1) + 1) % fiscalPendingItems.length">Próximo item</button></div></footer>
+          <ItemFiscalQuestions v-if="!currentFiscalItem.document.purchaseReview" :key="itemKey(currentFiscalItem.document, currentFiscalItem.item)" :batch-id="detail.batch.id" :document-id="currentFiscalItem.document.id" :item-number="currentFiscalItem.item.itemNumber" expanded @saved="handleFiscalSaved" />
+          <template v-else>
+            <p v-if="reviewMode === 'pending'" class="inline-notice">{{ exceptionReason(currentFiscalItem.item) }}</p>
+            <CalculationMemoryDetails :calculation="currentFiscalItem.item.calculation" />
+          </template>
+          <footer v-if="fiscalPendingItems.length > 1" class="pending-actions"><div><button type="button" class="button secondary" @click="fiscalIndex = (Math.min(fiscalIndex, fiscalPendingItems.length - 1) - 1 + fiscalPendingItems.length) % fiscalPendingItems.length">Anterior</button><button type="button" class="button secondary" @click="fiscalIndex = (Math.min(fiscalIndex, fiscalPendingItems.length - 1) + 1) % fiscalPendingItems.length">Próximo item</button></div></footer>
         </article>
-        <article v-else class="card complete-state"><span aria-hidden="true">✓</span><div><h4>{{ reviewMode === 'pending' ? 'Nenhum item sem cálculo neste filtro' : reviewMode === 'documentary' ? 'Nenhum item sem apuração neste filtro' : 'Nenhuma divergência neste filtro' }}</h4><p v-if="excludedEntryCount">{{ excludedEntryCount }} item(ns) fora das compras interestaduais para o Paraná ficaram fora do cálculo. Consulte os dados nas notas.</p><p v-else>Consulte os resultados e a memória dos itens nas notas.</p></div><button class="button secondary" @click="showDocuments()">Ver notas e itens</button></article>
+        <article v-else-if="reviewMode !== 'pending' || !documentsNeedingDecision.length" class="card complete-state"><span aria-hidden="true">✓</span><div><h4>{{ reviewMode === 'pending' ? 'Nenhuma nota ou item para conferir neste filtro' : reviewMode === 'documentary' ? 'Nenhum item sem apuração neste filtro' : 'Nenhuma divergência neste filtro' }}</h4><p>Consulte os resultados e a memória dos itens nas notas.</p></div><button class="button secondary" @click="showDocuments()">Ver notas e itens</button></article>
         <details class="card registration-pendencies"><summary><span>Pendências cadastrais <span class="badge badge-neutral">{{ pendingItems.length }}</span></span><span class="muted">Perfis e vínculos de produtos</span></summary><div class="registration-body"><p class="muted">Os vínculos cadastrais são conferidos separadamente das respostas fiscais do cálculo. <RouterLink to="/perfis">Gerenciar perfis fiscais</RouterLink>.</p><p v-if="!pendingItems.length" class="empty-state">Nenhum item com classificação cadastral pendente.</p><div v-else class="item-pendency-grid"><article v-for="{ document, item } in pendingItems" :key="itemKey(document, item)" class="item-pendency-card"><div class="item-pendency-context"><strong>NF-e {{ document.number }} · Item {{ item.itemNumber }}</strong><span>{{ item.description || item.supplierProductCode || 'Produto sem descrição' }}</span></div><ItemClassificationDetails :item="item" expanded /><RuleAssessmentDetails :assessment="item.ruleAssessment" :original-assessment="item.originalRuleAssessment" /><button class="text-button" @click="showItem(document, item)">Conferir item na nota</button></article></div></div></details>
       </section>
 
@@ -548,6 +613,7 @@ watch(() => route.params.id, () => {
 .document-card[open] > summary .document-chevron { transform: rotate(180deg); }
 .document-body { padding: 16px 20px 20px; border-top: 1px solid #e8edf4; background: #fbfcfe; }
 .document-context { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; color: #7b8da7; font-size: 10px; line-height: 1.5; }
+.document-purchase-review { margin-bottom: 14px; }
 .document-body > .inline-notice { margin-bottom: 12px; }
 .document-identification { margin-top: 15px; border-top: 1px solid #e6ecf4; }
 .document-identification > summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 0 0; list-style: none; cursor: pointer; color: #768da9; font-size: 11px; }

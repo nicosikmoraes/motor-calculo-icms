@@ -16,3 +16,9 @@ it.each(['XML', 'AUTOMATIC'] as const)('envia o modo %s pelo preload real, com o
       expectedRunId: 'previous', calculationMode, requireCalculated: true, answers: {} }))
   expect(() => structuredClone(bridge.invoke.mock.lastCall![1])).not.toThrow()
 })
+
+it('envia a decisão da nota sem exigir respostas por item', async () => {
+  const choice = { batchId: 'batch', documentId: 'document', requestId: 'request', expectedRunId: 'previous', decision: 'OTHER' as const }
+  await bridge.api!.saveDocumentPurchaseDecision(choice)
+  expect(bridge.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.SAVE_DOCUMENT_PURCHASE_DECISION, choice)
+})

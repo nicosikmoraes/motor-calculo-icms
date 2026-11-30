@@ -5,8 +5,9 @@ import { SqliteCalculationRepository, type SqliteDatabase } from '@motor/databas
 import { purchaseStScope } from '../../fiscal/domain/purchase-st-context'
 import { conflictEvidence, effectiveProcessingDocument, selectionProblem } from '../../fiscal/adapters/sqlite/conflict-evidence'
 import { documentFiscalBlock, documentaryState, readDocumentaryIndex, type DocumentaryIndex } from '../../fiscal/adapters/sqlite/documentary-evidence'
-import { isAutomaticCalculation, isAutomaticXmlCalculation } from '../../fiscal/domain/automatic-xml-calculation'
+import { holdUnconfirmedPurchaseResult, isAutomaticCalculation, isAutomaticXmlCalculation } from '../../fiscal/domain/automatic-xml-calculation'
 import { readItemFiscalAnswers } from '../../fiscal/domain/item-fiscal-answers'
+import { canReviewPurchaseItem, OTHER_PURCHASE_REASON, readDocumentPurchaseDecision } from '../../fiscal/domain/purchase-destination-policy'
 
 /** Lê evidências persistidas da organização ativa; não executa cálculo fiscal. */
 export function getBatchConsolidation(connection: SqliteDatabase, batchId: string, index?: DocumentaryIndex) {
@@ -28,6 +29,7 @@ export function getBatchConsolidationDocuments(connection: SqliteDatabase, batch
     const recipient = Boolean(company && company.cnpj === nfe.recipient?.taxId)
     const occurrence = evidence.occurrences.get(document.occurrenceId)
     const run = latestCalculations.get(document.id)
+    const decision = readDocumentPurchaseDecision(run?.items[0]?.memory)
     const authorized = documentArtifacts.some(artifact => artifact.documentId === document.id
       && artifact.association === 'ASSOCIATED' && artifact.normalized.kind === 'PROTOCOL'
       && artifact.normalized.accessKey === nfe.accessKey && artifact.normalized.environmentCode === nfe.environmentCode
@@ -50,11 +52,13 @@ export function getBatchConsolidationDocuments(connection: SqliteDatabase, batch
       environment: nfe.environmentCode === '1' || nfe.environmentCode === '2' ? nfe.environmentCode : 'UNKNOWN',
       authorization: authorized ? 'WITH_PROTOCOL' : 'UNVERIFIED',
       reviewReason: (document.pendingReason === 'OCORRENCIA_INELEGIVEL' ? undefined : fiscalBlocks.get(document.id)) ?? documentaryReason,
-      exclusionReason: documentaryReason ?? fiscalBlocks.get(document.id) ?? policyReason,
+      exclusionReason: documentaryReason ?? fiscalBlocks.get(document.id) ?? policyReason ?? (decision === 'OTHER' ? OTHER_PURCHASE_REASON : undefined),
       runId: run?.id, engineVersion: run?.engineVersion,
       items: nfe.items.map(item => {
-        const memory = run?.items.find(saved => saved.itemNumber === item.itemNumber)?.memory
+        const saved = run?.items.find(entry => entry.itemNumber === item.itemNumber)?.memory
+        const memory = !decision && saved ? holdUnconfirmedPurchaseResult(nfe, item, company?.cnpj, saved) ?? saved : saved
         const entryExclusion = paranaInterstateEntryExclusionReason(nfe, item.cfop, company?.cnpj)
+          ?? (decision === 'RESALE' && !canReviewPurchaseItem(nfe, item, company?.cnpj) ? 'Item fora do total da NF-e.' : undefined)
         if (entryExclusion) return { cfop: item.cfop, itemNumber: item.itemNumber,
           declaredIcms: item.declaredIcms?.amount, declaredIcmsSt: item.declaredIcms?.stAmount, declaredFcpSt: item.declaredIcms?.fcpStAmount,
           declaredFcpStBase: item.declaredIcms?.fcpStBaseAmount, declaredFcpStRate: item.declaredIcms?.fcpStRate, memory,
@@ -69,7 +73,8 @@ export function getBatchConsolidationDocuments(connection: SqliteDatabase, batch
           const simpleCovered = regime === '1' && (memory.rule?.version ?? 0) >= 5
             && (answers.stSimpleDeductionConfirmed === true || memory.inputs.some(i=>i.name==='calculationPurpose'&&i.value==='INTERSTATE_ENTRY_ST_ESTIMATE')) && ['101','102'].includes(item.declaredIcms?.csosn ?? '')
             && memory.inputs.some(i => i.name === 'mvaMode' && i.value === 'ORIGINAL')
-          if (!scope || (regime !== '3' && !simpleCovered) || nfe.finalConsumerIndicator === '1' && !(answers.destination === 'RESALE' && answers.destinationBasis === 'CONFIRMED' && answers.destinationReviewReason?.trim()) || scope.buyer.stateRegistrationIndicator === '9'
+          if (!scope || (regime !== '3' && !simpleCovered) || nfe.finalConsumerIndicator === '1' && decision !== 'RESALE'
+            && !(answers.destination === 'RESALE' && answers.destinationBasis === 'CONFIRMED' && answers.destinationReviewReason?.trim()) || scope.buyer.stateRegistrationIndicator === '9'
             || (item.declaredIcms?.cst !== undefined && !['00', '10'].includes(item.declaredIcms.cst))) {
             return { cfop: item.cfop, itemNumber: item.itemNumber, declaredIcms: item.declaredIcms?.amount, declaredIcmsSt: item.declaredIcms?.stAmount, declaredFcpSt: item.declaredIcms?.fcpStAmount,
             declaredFcpStBase: item.declaredIcms?.fcpStBaseAmount, declaredFcpStRate: item.declaredIcms?.fcpStRate,
