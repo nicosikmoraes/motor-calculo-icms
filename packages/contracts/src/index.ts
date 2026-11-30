@@ -71,6 +71,7 @@ export const IPC_CHANNELS = {
   REASSESS_BATCH_RULES: 'batch:reassess-rules',
   GET_ITEM_FISCAL_CONTEXT: 'batch:get-item-fiscal-context',
   SAVE_ITEM_FISCAL_ANSWERS: 'batch:save-item-fiscal-answers',
+  SAVE_DOCUMENT_PURCHASE_DECISION: 'batch:save-document-purchase-decision',
   APPLY_REUSABLE_FISCAL_ANSWERS: 'batch:apply-reusable-fiscal-answers',
 } as const
 
@@ -821,6 +822,15 @@ export interface SaveItemFiscalAnswersInput {
 
 export const CALCULATION_INCOMPLETE_PREFIX = 'Cálculo não concluído:'
 
+export type DocumentPurchaseDecision = 'RESALE' | 'OTHER'
+export interface SaveDocumentPurchaseDecisionInput {
+  batchId: string
+  documentId: string
+  requestId: string
+  expectedRunId?: string
+  decision: DocumentPurchaseDecision
+}
+
 export type DocumentReviewAction = 'ASSOCIATE' | 'APPROVE_CCE' | 'REOPEN_CCE'
 export interface DocumentReviewAudit {
   id: string
@@ -891,6 +901,7 @@ export interface DocumentArtifactSummary {
 }
 
 export interface FiscalDocumentSummary {
+  purchaseReview?: { decision?: DocumentPurchaseDecision; runId?: string; editable: boolean; xmlFinalConsumerIndicator?: string }
   companyCnpj?: string
   conflictResolution?: DocumentConflictEvidence
   documentaryStatus?: string
@@ -1124,6 +1135,7 @@ export interface DesktopApi {
   reassessBatchRules(batchId: string): Promise<RuleAssessmentRunSummary>
   getItemFiscalContext(batchId: string, documentId: string, itemNumber: string): Promise<ItemFiscalContext>
   saveItemFiscalAnswers(input: SaveItemFiscalAnswersInput): Promise<ItemFiscalContext>
+  saveDocumentPurchaseDecision(input: SaveDocumentPurchaseDecisionInput): Promise<void>
   applyReusableFiscalAnswers(batchId: string): Promise<number>
 }
 

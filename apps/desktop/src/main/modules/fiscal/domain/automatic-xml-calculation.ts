@@ -5,6 +5,8 @@ import { addDecimals, calculateParanaPurchaseIcmsSt, compareDecimals, compareDec
 import { calculateAutomaticInterstateEntry } from './automatic-interstate-entry'
 import { calculateDeclaredTreatment } from './automatic-declared-treatment'
 import { buildPurchaseStContext, purchaseStScope } from './purchase-st-context'
+import { documentaryTaxReview } from '@motor/contracts'
+import { canReviewPurchaseItem, CONFIRMED_RESALE_ANSWERS, PURCHASE_DESTINATION_PENDING } from './purchase-destination-policy'
 
 export const AUTOMATIC_XML_VERSION = 'XML_ARITHMETIC_7'
 export const AUTOMATIC_CATALOG_VERSION = 'XML_CATALOG_3'
@@ -15,6 +17,16 @@ export function isAutomaticXmlCalculation(memory: { inputs: readonly { name: str
 export function isAutomaticCalculation(memory: { inputs: readonly { name: string; value?: string }[] }): boolean {
   return isAutomaticXmlCalculation(memory) || memory.inputs.some(input => input.name === 'automaticCatalogCalculation' && (input.value === AUTOMATIC_CATALOG_VERSION || input.value === 'XML_CATALOG_2' || input.value === 'XML_CATALOG_1'))
 }
+
+/** Resultados automáticos anteriores à triagem ficam no histórico até confirmar a destinação. */
+export function holdUnconfirmedPurchaseResult(nfe: NormalizedNfe, item: NormalizedNfeItem, companyCnpj: string | undefined,
+  memory: CalculationMemory): CalculationMemory | undefined {
+  if (nfe.finalConsumerIndicator === '0' || !canReviewPurchaseItem(nfe, item, companyCnpj) || memory.status !== 'CALCULATED'
+    || !isAutomaticCalculation(memory) || documentaryTaxReview(memory)) return undefined
+  return { ...pendingCalculation('PENDING_DATA', PURCHASE_DESTINATION_PENDING, [], memory.declared),
+    ...(memory.component ? { component: memory.component } : {}) }
+}
+
 export function automaticCalculationDescription(memory: { inputs: readonly { name: string; value?: string }[] }): string {
   if (memory.inputs.some(input => input.name === 'calculationPurpose' && input.value === 'INTERSTATE_ENTRY_ST_ESTIMATE')) return 'ICMS-ST de entrada calculado com XML, MVA e alíquotas da regra do Paraná. Estimativa para revenda por MVA; conferir descrição legal, preço prevalente e retenção/pagamentos anteriores antes de recolher.'
   const treatment = memory.inputs.find(input => input.name === 'xmlTreatment')?.value
@@ -28,24 +40,31 @@ export function automaticCalculationDescription(memory: { inputs: readonly { nam
 }
 
 /** Aplica a tabela a um cenário de ST explicitamente declarado, sem perguntas repetidas. */
-export function calculateAutomaticItem(nfe: NormalizedNfe, item: NormalizedNfeItem, companyCnpj?: string): CalculationMemory | undefined {
+export function calculateAutomaticItem(nfe: NormalizedNfe, item: NormalizedNfeItem, companyCnpj?: string, resaleConfirmed = false): CalculationMemory | undefined {
   if (!isCalculationEligibleCfop(item.cfop)) return undefined
   const exclusion = companyCnpj ? paranaInterstateEntryExclusionReason(nfe,item.cfop,companyCnpj) : undefined
   if (exclusion) return { ...pendingCalculation('UNSUPPORTED',exclusion,[{name:'automaticXmlCalculation',value:AUTOMATIC_XML_VERSION,source:'USER_POLICY/INTERSTATE_PURCHASES_PR',treatment:'EXCLUDED'}]), component:'ICMS_ST' }
-  const entry = calculateAutomaticInterstateEntry(nfe, item, companyCnpj)
+  const entry = calculateAutomaticInterstateEntry(nfe, item, companyCnpj, resaleConfirmed)
   if (entry) return entry
-  const xml = () => calculateAutomaticXmlItem(nfe, item)
+  const xml = (): CalculationMemory | undefined => {
+    const memory = calculateAutomaticXmlItem(nfe, item)
+    const pending = memory && !resaleConfirmed ? holdUnconfirmedPurchaseResult(nfe, item, companyCnpj, memory) : undefined
+    if (pending) return { ...pending, inputs: [{ name: 'automaticXmlCalculation', value: AUTOMATIC_XML_VERSION,
+      source: 'DERIVED/XML', treatment: 'UNDECIDED' }] }
+    return memory
+  }
   try {
     const tax = item.declaredIcms
     const scope = companyCnpj ? purchaseStScope(nfe, item, {}, companyCnpj) : undefined
     if (!scope || scope.catalog.status !== 'FOUND' || specificStSector(item.ncm, item.cest, item.fuelAnpCode)
       || tax?.cst !== '10' || tax.stBaseMode !== '4' || tax.amount === undefined || tax.stRate === undefined || tax.rate === undefined
-      || nfe.finalConsumerIndicator !== '0' || scope.buyer.stateRegistrationIndicator !== '1' || scope.supplier.taxRegimeCode !== '3') return xml()
+      || (nfe.finalConsumerIndicator !== '0' && !resaleConfirmed) || scope.buyer.stateRegistrationIndicator !== '1' || scope.supplier.taxRegimeCode !== '3') return xml()
     const coverage = paranaFcpStCoverage(nfe.issuedAt?.slice(0, 10), item.ncm)
     const declaredFcp = [tax.fcpStAmount, tax.fcpStRate].some(value => value !== undefined && compareDecimals(value, '0') > 0)
     if (coverage.status === 'COVERED' ? !declaredFcp || tax.fcpStRate === undefined || compareDecimals(tax.fcpStRate, '2') !== 0
       : !['UNLISTED', 'EXCLUDED'].includes(coverage.status) || declaredFcp) return xml()
     const context = buildPurchaseStContext(nfe, item, {
+      ...(resaleConfirmed ? CONFIRMED_RESALE_ANSWERS : {}),
       stApplicableConfirmed: true, stMvaMode: scope.supplier.state !== 'PR' && compareDecimals(tax.rate, '4') === 0 ? 'CATALOG_IMPORT_4' : 'CATALOG_ORIGINAL',
       stInternalRate: tax.stRate, stOwnOperationRate: tax.rate, fcpStApplicableConfirmed: declaredFcp, stInternalRateIncludesFcp: false,
     }, scope)

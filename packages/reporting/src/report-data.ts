@@ -94,6 +94,7 @@ export function buildReportData(source: BatchDetail, metadata: ReportMetadata): 
     for (const item of documentItems) {
       const reference = { documentId: document.id, itemNumber: item.itemNumber }
       items.push({ ...item, documentId: document.id })
+      if (document.purchaseReview?.decision === 'OTHER') continue
       if (item.classification !== 'CLASSIFICADO') pendencies.push({ ...reference,
         scope: 'CLASSIFICATION', code: item.classificationReason })
       const assessment = item.ruleAssessment

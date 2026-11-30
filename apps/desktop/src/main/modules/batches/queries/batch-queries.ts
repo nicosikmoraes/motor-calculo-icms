@@ -1,5 +1,5 @@
 import { getBatchConsolidation } from './batch-consolidation'
-import { fiscalCalculationView, type BatchDetail, type BatchListItem } from '@motor/contracts'
+import { documentaryTaxReview, fiscalCalculationView, itemCalculationStatus, type BatchDetail, type BatchListItem } from '@motor/contracts'
 import { SqliteBatchRepository, SqliteCompanyRepository, SqliteFiscalCatalogRepository,
   SqliteOrganizationRepository, SqliteCalculationRepository, type SqliteDatabase } from '@motor/database'
 import { AppError, AppErrorCode } from '@motor/domain'
@@ -8,10 +8,11 @@ import { conflictEvidence, effectiveProcessingDocument } from '../../fiscal/adap
 import { documentFiscalBlock, artifactSummary, documentaryState, readDocumentaryIndex, relatedEvents, type DocumentaryIndex } from '../../fiscal/adapters/sqlite/documentary-evidence'
 import { paranaInterstateEntryExclusionReason, isCalculationEligibleCfop, calculationCfopExclusionReason } from '@motor/domain'
 import { entryReviewFindings } from '../../fiscal/domain/entry-review-findings'
-import { isAutomaticCalculation } from '../../fiscal/domain/automatic-xml-calculation'
+import { holdUnconfirmedPurchaseResult, isAutomaticCalculation } from '../../fiscal/domain/automatic-xml-calculation'
 import { entryAutomationReview } from '../../fiscal/domain/entry-automation-review'
 import { buildItemFiscalContext } from '../../fiscal/domain/item-fiscal-context'
 import { readItemFiscalAnswers } from '../../fiscal/domain/item-fiscal-answers'
+import { canReviewPurchaseItem, OTHER_PURCHASE_REASON, readDocumentPurchaseDecision } from '../../fiscal/domain/purchase-destination-policy'
 
 export function queryBatches(connection: SqliteDatabase): readonly BatchListItem[] {
   const organization = new SqliteOrganizationRepository(connection).findSingle()
@@ -112,80 +113,103 @@ export function queryBatchDetail(connection: SqliteDatabase, batchId: string, ru
       documents.find(d => d.normalized.accessKey === artifact.normalized.accessKey && d.normalized.environmentCode === artifact.normalized.environmentCode))),
     ruleAssessmentRuns,
     ...(originalAssessment ? { originalAssessmentPack: { id: originalAssessment.packId, version: originalAssessment.packVersion } } : {}),
-    documents: documents.map(({
-      id, companyId, normalized, ruleAssessments, eligibleForProcessing, pendingReason,
-    }) => ({
-      id,
-      ...(() => { const state = documentaryState(evidence, evidence.documents.get(id)!)
-        return { documentaryStatus: state.status, ...(state.reason ? { documentaryReason: state.reason } : {}) } })(),
-      ...(companyId ? { companyId } : {}),
-      ...(companyId && companies.get(companyId) ? { companyName: companies.get(companyId)!.legalName } : {}),
-      ...(companyId && companies.get(companyId) ? { companyCnpj: companies.get(companyId)!.cnpj } : {}),
-      accessKey: normalized.accessKey,
-      model: normalized.model,
-      number: normalized.number,
-      series: normalized.series,
-      ...(normalized.issuedAt ? { issuedAt: normalized.issuedAt } : {}),
-      ...(normalized.environmentCode ? { environmentCode: normalized.environmentCode } : {}),
-      ...(() => { const document = effectiveProcessingDocument(evidence, evidence.documents.get(id)!)
-        const resolution = conflictEvidence(evidence, document)
-        return { eligibleForProcessing: document.eligibleForProcessing, ...(document.pendingReason ? { pendingReason: document.pendingReason } : {}),
-          ...(resolution ? { conflictResolution: resolution } : {}) } })(),
-      ...(normalized.issuer.name ? { issuerName: normalized.issuer.name } : {}),
-      ...(normalized.issuer.taxId ? { issuerTaxId: normalized.issuer.taxId } : {}),
-      ...(normalized.recipient?.name ? { recipientName: normalized.recipient.name } : {}),
-      ...(normalized.recipient?.taxId ? { recipientTaxId: normalized.recipient.taxId } : {}),
-      items: normalized.items.map((item) => {
-        const selectedAssessment = selectedAssessments?.get(id)?.[item.itemNumber] ?? ruleAssessments?.[item.itemNumber]
-        const automationReview = !fiscalBlocks.get(id) ? entryAutomationReview(normalized, item, companies.get(companyId ?? '')?.cnpj) : undefined
-        return {
-          itemNumber: item.itemNumber,
-          ...(automationReview ? { entryAutomationReview: automationReview } : {}),
-          entryCalculationEligible: !paranaInterstateEntryExclusionReason(normalized, item.cfop, companies.get(companyId ?? '')?.cnpj),
-          ...(paranaInterstateEntryExclusionReason(normalized, item.cfop, companies.get(companyId ?? '')?.cnpj) ? { entryCalculationExclusionReason: paranaInterstateEntryExclusionReason(normalized, item.cfop, companies.get(companyId ?? '')?.cnpj)! } : {}),
-          ...(normalized.operationDirection === '1' && normalized.recipient?.state === 'PR' && normalized.issuer.state !== 'PR'
-            && companies.get(companyId ?? '')?.cnpj === normalized.recipient?.taxId
-            ? { entryReviewReasons: entryReviewFindings(normalized,item,readItemFiscalAnswers(latestCalculations.get(id)?.items.find(entry=>entry.itemNumber===item.itemNumber)?.memory)).findings.map(f => f.reason) } : {}),
-          calculation: (() => {
-            const run = latestCalculations.get(id)
-            const rawSaved = run?.items.find((entry) => entry.itemNumber === item.itemNumber)
-            const saved = rawSaved ? { ...rawSaved, memory: { ...fiscalCalculationView(rawSaved.memory), schemaVersion: 1 as const } } : undefined
-            const calculation = buildItemFiscalContext(normalized, item, readItemFiscalAnswers(saved?.memory), saved?.memory, run?.id,
-              fiscalBlocks.get(id), companies.get(companyId ?? '')?.cnpj).calculation
-            // A situação documental controla os totais; a memória salva permanece visível para diagnóstico.
-            return saved && run ? { ...saved.memory, runId: run.id, engineVersion: run.engineVersion,
-              ...(!isAutomaticCalculation(saved.memory) && saved.memory.status !== 'CALCULATED' && calculation.status === saved.memory.status && calculation.reason
-                ? { reason: calculation.reason } : {}),
-              ...(saved.memory.status === 'CALCULATED' && readItemFiscalAnswers(saved.memory).entryMethod
-                && (calculation.status !== 'CALCULATED' || calculation.reviewReason)
-                ? { reviewReason: calculation.reviewReason ?? `${calculation.reason ?? 'Revise as condições da entrada.'} O resultado anterior está preservado para auditoria.`,
-                    reviewStatus: calculation.reviewStatus ?? (calculation.status === 'CALCULATED' ? 'PENDING_RULE' as const : calculation.status) } : {}),
-              ...(!isCalculationEligibleCfop(item.cfop) ? { reviewStatus: 'UNSUPPORTED' as const, reviewReason: `${calculationCfopExclusionReason} O resultado anterior está preservado para auditoria.` } : {}),
-              ...(isCalculationEligibleCfop(item.cfop) && saved.memory.status === 'CALCULATED' && !isAutomaticCalculation(saved.memory) && (saved.memory.component ?? saved.memory.result?.component) === 'ICMS_ST' && (readItemFiscalAnswers(saved.memory).fcpStApplicableConfirmed === undefined || (calculation.inputs.some(input => input.name === 'stSpecificMvaDecision') && !saved.memory.inputs.some(input => input.name === 'stSpecificMvaDecision')))
-                ? { reviewReason: `${calculation.reason ?? 'Confirme a incidência de FCP-ST e revise a alíquota interna.'} O cálculo anterior está preservado para auditoria.`,
-                    reviewStatus: calculation.status === 'CALCULATED' ? 'PENDING_DATA' as const : calculation.status } : {}) } : calculation
-          })(),
-          ...(selectedAssessment ? { ruleAssessment: selectedAssessment } : {}),
-          ...(runId && ruleAssessments?.[item.itemNumber]
-            ? { originalRuleAssessment: ruleAssessments[item.itemNumber] } : {}),
-          ...classifyFiscalItem(
-            companyId, normalized.issuer.taxIdType === 'CNPJ' ? normalized.issuer.taxId : undefined,
-            item.supplierProductCode, normalized.issuedAt,
-            profilesByCompany.get(companyId ?? '') ?? [],
-            productsByCompany.get(companyId ?? '') ?? [],
-          ),
-          ...(item.supplierProductCode ? { supplierProductCode: item.supplierProductCode } : {}),
-          ...(item.description ? { description: item.description } : {}),
-          ...(item.ncm ? { ncm: item.ncm } : {}),
-          ...(item.cfop ? { cfop: item.cfop } : {}),
-          ...(item.productAmount ? { productAmount: item.productAmount } : {}),
-          ...(item.declaredIcms?.amount ? { declaredIcmsAmount: item.declaredIcms.amount } : {}),
-          ...(item.declaredIcms?.stAmount !== undefined ? { declaredIcmsStAmount: item.declaredIcms.stAmount } : {}),
-          ...(item.declaredIcms?.fcpStAmount !== undefined ? { declaredFcpStAmount: item.declaredIcms.fcpStAmount } : {}),
-          ...(item.declaredIcms?.fcpStBaseAmount !== undefined ? { declaredFcpStBaseAmount: item.declaredIcms.fcpStBaseAmount } : {}),
-          ...(item.declaredIcms?.fcpStRate !== undefined ? { declaredFcpStRate: item.declaredIcms.fcpStRate } : {}),
-        }
-      }),
-    })),
+    documents: documents.map(document => {
+      const { id, companyId, normalized, ruleAssessments } = document
+      const run = latestCalculations.get(id)
+      const decision = readDocumentPurchaseDecision(run?.items[0]?.memory)
+      const companyCnpj = companies.get(companyId ?? '')?.cnpj
+      const state = documentaryState(evidence, document)
+      const editable = !fiscalBlocks.get(id) && !state.reason && normalized.items.some(item => canReviewPurchaseItem(normalized, item, companyCnpj))
+      const memories = new Map(run?.items.map(entry => [entry.itemNumber, entry.memory]))
+      const needsPurchaseReview = !decision && editable && normalized.items.some(item => {
+        if (!canReviewPurchaseItem(normalized, item, companyCnpj)) return false
+        const memory = memories.get(item.itemNumber)
+        if (memory && normalized.finalConsumerIndicator !== '0' && isAutomaticCalculation(memory)) return true
+        return !memory || (!documentaryTaxReview(memory) && itemCalculationStatus(memory) !== 'CALCULATED')
+      })
+      return {
+        id,
+        documentaryStatus: state.status,
+        ...(state.reason ? { documentaryReason: state.reason } : {}),
+        ...(decision || needsPurchaseReview ? { purchaseReview: {
+          editable, ...(decision ? { decision } : {}), ...(run ? { runId: run.id } : {}),
+          ...(normalized.finalConsumerIndicator !== undefined ? { xmlFinalConsumerIndicator: normalized.finalConsumerIndicator } : {}),
+        } } : {}),
+        ...(companyId ? { companyId } : {}),
+        ...(companyId && companies.get(companyId) ? { companyName: companies.get(companyId)!.legalName } : {}),
+        ...(companyId && companies.get(companyId) ? { companyCnpj: companies.get(companyId)!.cnpj } : {}),
+        accessKey: normalized.accessKey,
+        model: normalized.model,
+        number: normalized.number,
+        series: normalized.series,
+        ...(normalized.issuedAt ? { issuedAt: normalized.issuedAt } : {}),
+        ...(normalized.environmentCode ? { environmentCode: normalized.environmentCode } : {}),
+        ...(() => { const document = effectiveProcessingDocument(evidence, evidence.documents.get(id)!)
+          const resolution = conflictEvidence(evidence, document)
+          return { eligibleForProcessing: document.eligibleForProcessing, ...(document.pendingReason ? { pendingReason: document.pendingReason } : {}),
+            ...(resolution ? { conflictResolution: resolution } : {}) } })(),
+        ...(normalized.issuer.name ? { issuerName: normalized.issuer.name } : {}),
+        ...(normalized.issuer.taxId ? { issuerTaxId: normalized.issuer.taxId } : {}),
+        ...(normalized.recipient?.name ? { recipientName: normalized.recipient.name } : {}),
+        ...(normalized.recipient?.taxId ? { recipientTaxId: normalized.recipient.taxId } : {}),
+        items: normalized.items.map((item) => {
+          const selectedAssessment = selectedAssessments?.get(id)?.[item.itemNumber] ?? ruleAssessments?.[item.itemNumber]
+          const entryExclusion = decision === 'OTHER' ? OTHER_PURCHASE_REASON
+            : paranaInterstateEntryExclusionReason(normalized, item.cfop, companyCnpj)
+              ?? (decision === 'RESALE' && !canReviewPurchaseItem(normalized, item, companyCnpj) ? 'Item fora do total da NF-e.' : undefined)
+          const automationReview = !decision && !fiscalBlocks.get(id) ? entryAutomationReview(normalized, item, companyCnpj) : undefined
+          return {
+            itemNumber: item.itemNumber,
+            ...(automationReview ? { entryAutomationReview: automationReview } : {}),
+            entryCalculationEligible: !entryExclusion,
+            ...(entryExclusion ? { entryCalculationExclusionReason: entryExclusion } : {}),
+            ...(decision !== 'OTHER' && normalized.operationDirection === '1' && normalized.recipient?.state === 'PR' && normalized.issuer.state !== 'PR'
+              && companyCnpj === normalized.recipient?.taxId
+              ? { entryReviewReasons: entryReviewFindings(normalized, item, decision === 'RESALE' ? { destination: 'RESALE', destinationBasis: 'CONFIRMED' }
+                : readItemFiscalAnswers(memories.get(item.itemNumber))).findings.map(f => f.reason) } : {}),
+            calculation: (() => {
+              const rawSaved = memories.get(item.itemNumber)
+              const onHold = !decision && rawSaved ? holdUnconfirmedPurchaseResult(normalized, item, companyCnpj, rawSaved) : undefined
+              if (onHold) return onHold
+              const saved = rawSaved ? { memory: { ...fiscalCalculationView(rawSaved), schemaVersion: 1 as const } } : undefined
+              if (decision && saved && run) return { ...saved.memory, runId: run.id, engineVersion: run.engineVersion }
+              const calculation = buildItemFiscalContext(normalized, item, readItemFiscalAnswers(saved?.memory), saved?.memory, run?.id,
+                fiscalBlocks.get(id), companyCnpj).calculation
+              // A situação documental controla os totais; a memória salva permanece visível para diagnóstico.
+              return saved && run ? { ...saved.memory, runId: run.id, engineVersion: run.engineVersion,
+                ...(!isAutomaticCalculation(saved.memory) && saved.memory.status !== 'CALCULATED' && calculation.status === saved.memory.status && calculation.reason
+                  ? { reason: calculation.reason } : {}),
+                ...(saved.memory.status === 'CALCULATED' && readItemFiscalAnswers(saved.memory).entryMethod
+                  && (calculation.status !== 'CALCULATED' || calculation.reviewReason)
+                  ? { reviewReason: calculation.reviewReason ?? `${calculation.reason ?? 'Revise as condições da entrada.'} O resultado anterior está preservado para auditoria.`,
+                      reviewStatus: calculation.reviewStatus ?? (calculation.status === 'CALCULATED' ? 'PENDING_RULE' as const : calculation.status) } : {}),
+                ...(!isCalculationEligibleCfop(item.cfop) ? { reviewStatus: 'UNSUPPORTED' as const, reviewReason: `${calculationCfopExclusionReason} O resultado anterior está preservado para auditoria.` } : {}),
+                ...(isCalculationEligibleCfop(item.cfop) && saved.memory.status === 'CALCULATED' && !isAutomaticCalculation(saved.memory) && (saved.memory.component ?? saved.memory.result?.component) === 'ICMS_ST' && (readItemFiscalAnswers(saved.memory).fcpStApplicableConfirmed === undefined || (calculation.inputs.some(input => input.name === 'stSpecificMvaDecision') && !saved.memory.inputs.some(input => input.name === 'stSpecificMvaDecision')))
+                  ? { reviewReason: `${calculation.reason ?? 'Confirme a incidência de FCP-ST e revise a alíquota interna.'} O cálculo anterior está preservado para auditoria.`,
+                      reviewStatus: calculation.status === 'CALCULATED' ? 'PENDING_DATA' as const : calculation.status } : {}) } : calculation
+            })(),
+            ...(selectedAssessment ? { ruleAssessment: selectedAssessment } : {}),
+            ...(runId && ruleAssessments?.[item.itemNumber]
+              ? { originalRuleAssessment: ruleAssessments[item.itemNumber] } : {}),
+            ...classifyFiscalItem(
+              companyId, normalized.issuer.taxIdType === 'CNPJ' ? normalized.issuer.taxId : undefined,
+              item.supplierProductCode, normalized.issuedAt,
+              profilesByCompany.get(companyId ?? '') ?? [],
+              productsByCompany.get(companyId ?? '') ?? [],
+            ),
+            ...(item.supplierProductCode ? { supplierProductCode: item.supplierProductCode } : {}),
+            ...(item.description ? { description: item.description } : {}),
+            ...(item.ncm ? { ncm: item.ncm } : {}),
+            ...(item.cfop ? { cfop: item.cfop } : {}),
+            ...(item.productAmount ? { productAmount: item.productAmount } : {}),
+            ...(item.declaredIcms?.amount ? { declaredIcmsAmount: item.declaredIcms.amount } : {}),
+            ...(item.declaredIcms?.stAmount !== undefined ? { declaredIcmsStAmount: item.declaredIcms.stAmount } : {}),
+            ...(item.declaredIcms?.fcpStAmount !== undefined ? { declaredFcpStAmount: item.declaredIcms.fcpStAmount } : {}),
+            ...(item.declaredIcms?.fcpStBaseAmount !== undefined ? { declaredFcpStBaseAmount: item.declaredIcms.fcpStBaseAmount } : {}),
+            ...(item.declaredIcms?.fcpStRate !== undefined ? { declaredFcpStRate: item.declaredIcms.fcpStRate } : {}),
+          }
+        }),
+      }
+    }),
   }
 }

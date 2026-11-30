@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CORE_MIGRATIONS, SqliteBatchRepository, SqliteCalculationRepository, SqliteDatabase, SqliteOrganizationRepository,
   SqliteCompanyRepository, SqliteFiscalAnswerDefinitionRepository, runSqlMigrations } from '@motor/database'
 import { getBatchConsolidation } from '../src/main/modules/batches/queries/batch-consolidation'
+import { queryBatchDetail } from '../src/main/modules/batches/queries/batch-queries'
 import { randomUUID } from 'node:crypto'
 import type { NormalizedNfe } from '@motor/domain'
 import type { ItemFiscalAnswers } from '@motor/contracts'
-import { applyAutomaticXmlCalculations, applyReusableFiscalAnswers, getItemFiscalContext, saveItemFiscalAnswers } from '../src/main/modules/fiscal/adapters/sqlite/item-fiscal-use-cases'
+import { buildEntryAssessment, buildReportData, createExcelWorkbook } from '@motor/reporting'
+import { applyAutomaticXmlCalculations, applyReusableFiscalAnswers, getItemFiscalContext, saveDocumentPurchaseDecision, saveItemFiscalAnswers } from '../src/main/modules/fiscal/adapters/sqlite/item-fiscal-use-cases'
 import { calculateAutomaticXmlItem } from '../src/main/modules/fiscal/domain/automatic-xml-calculation'
 import { buildItemFiscalContext } from '../src/main/modules/fiscal/domain/item-fiscal-context'
 import { documentFiscalBlock } from '../src/main/modules/fiscal/adapters/sqlite/documentary-evidence'
@@ -30,6 +32,86 @@ const nfe: NormalizedNfe = {
 }
 const complete: ItemFiscalAnswers = { destination: 'RESALE', constructionCompany: false, petroleumOrFuel: false, ordinaryTaxTreatmentConfirmed: true }
 let db: SqliteDatabase
+
+describe('classificação da nota para revenda', () => {
+  const product: NormalizedNfe['items'][number] = {
+    itemNumber: '1', description: 'Perfume', cfop: '6102', ncm: '33030010', cest: '2000700', productAmount: '100.00', source,
+    declaredIcms: { cst: '00', baseMode: '3', originCode: '0', baseAmount: '100.00', rate: '12', amount: '12.00' },
+  }
+  const products = [product, { ...product, itemNumber: '2' }]
+  const summary = (id: string) => queryBatchDetail(db, id).documents[0]!
+
+  it('confirma revenda para todos os itens e usa os mesmos valores do cálculo automático', () => {
+    const standard = laterNote({ environmentCode: '1', items: products })
+    expect(applyAutomaticXmlCalculations(db, standard.batchId)).toBe(2)
+    expect(summary(standard.batchId).purchaseReview).toBeUndefined()
+
+    const uncertain = laterNote({ environmentCode: '1', finalConsumerIndicator: '1', items: products })
+    expect(applyAutomaticXmlCalculations(db, uncertain.batchId)).toBe(0)
+    const before = summary(uncertain.batchId)
+    expect(before.purchaseReview).toMatchObject({ editable: true, xmlFinalConsumerIndicator: '1' })
+    expect(before.purchaseReview?.decision).toBeUndefined()
+    expect(before.items.every(item => !item.calculation.result)).toBe(true)
+
+    const request = { ...uncertain, expectedRunId: before.purchaseReview!.runId!, requestId: 'revenda', decision: 'RESALE' as const }
+    saveDocumentPurchaseDecision(db, request)
+    const classified = summary(uncertain.batchId)
+    expect(classified.purchaseReview).toMatchObject({ decision: 'RESALE', xmlFinalConsumerIndicator: '1' })
+    expect(classified.items.map(item => item.calculation.result)).toEqual(summary(standard.batchId).items.map(item => item.calculation.result))
+    expect(classified.items.map(item => item.calculation.additionalComponents?.[0]?.result)).toEqual(
+      summary(standard.batchId).items.map(item => item.calculation.additionalComponents?.[0]?.result),
+    )
+    expect(getBatchConsolidation(db, uncertain.batchId).counts).toMatchObject({ calculated: 2, pending: 0 })
+    expect(getItemFiscalContext(db, uncertain.batchId, uncertain.documentId, '2').questions).toEqual([])
+    saveDocumentPurchaseDecision(db, request)
+    expect(applyAutomaticXmlCalculations(db, uncertain.batchId)).toBe(0)
+    expect(summary(uncertain.batchId).purchaseReview?.runId).toBe(classified.purchaseReview?.runId)
+  })
+
+  it('exclui a nota inteira dos totais e da planilha, inclusive quando havia cálculo anterior', () => {
+    const uncertain = laterNote({ environmentCode: '1', items: [product, { ...products[1]!, cest: '9999999' }] })
+    expect(applyAutomaticXmlCalculations(db, uncertain.batchId)).toBe(1)
+    const expectedRunId = summary(uncertain.batchId).purchaseReview!.runId!
+    expect(() => saveDocumentPurchaseDecision(db, { ...uncertain, requestId: 'stale', decision: 'OTHER' })).toThrow(/outra tela/)
+
+    saveDocumentPurchaseDecision(db, { ...uncertain, expectedRunId, requestId: 'outro-tipo', decision: 'OTHER' })
+    expect(applyReusableFiscalAnswers(db, uncertain.batchId)).toBe(0)
+    expect(() => saveXml(uncertain)).toThrow(/destinação desta nota já foi definida/)
+    const detail = queryBatchDetail(db, uncertain.batchId)
+    const classified = detail.documents[0]!
+    expect(classified.purchaseReview?.decision).toBe('OTHER')
+    expect(classified.items.every(item => item.entryCalculationEligible === false && !item.calculation.result)).toBe(true)
+    expect(detail.consolidation?.counts).toMatchObject({ calculated: 0, pending: 0, excluded: 2 })
+    expect(detail.consolidation?.groups.every(group => group.totals.declaredIcms === '0.00' && group.totals.calculatedIcms === '0.00')).toBe(true)
+    const report = buildReportData(detail, { appVersion: 'test', generatedAt: timestamp })
+    expect(report.pendencies).toEqual([])
+    expect(buildEntryAssessment(report).issues).toEqual([])
+    expect(createExcelWorkbook(report).getWorksheet('Produtos')?.getColumn(3).values).not.toContain('Perfume')
+    expect(new SqliteCalculationRepository(db).latestByDocument(uncertain.documentId)?.previousRunId).toBe(expectedRunId)
+  })
+
+  it('guarda a revenda confirmada mesmo com uma regra ausente', () => {
+    const uncertain = laterNote({ environmentCode: '1', items: [{ ...product, cest: '9999999' }] })
+    saveDocumentPurchaseDecision(db, { ...uncertain, requestId: 'sem-regra', decision: 'RESALE' })
+    const classified = summary(uncertain.batchId)
+    expect(classified.purchaseReview?.decision).toBe('RESALE')
+    expect(classified.items[0]?.calculation).toMatchObject({ status: 'PENDING_RULE' })
+    expect(classified.items[0]?.calculation.result).toBeUndefined()
+    expect(getItemFiscalContext(db, uncertain.batchId, uncertain.documentId, '1').questions).toEqual([])
+  })
+
+  it('pede destinação antes de totalizar um cálculo automático anterior de consumidor final', () => {
+    const uncertain = laterNote({ environmentCode: '1', finalConsumerIndicator: '1', items: [product] })
+    const old = saveXml(uncertain)
+    expect(old.calculation.status).toBe('CALCULATED')
+    const classified = summary(uncertain.batchId)
+    expect(classified.purchaseReview).toMatchObject({ editable: true, xmlFinalConsumerIndicator: '1', runId: old.runId })
+    expect(classified.items[0]?.calculation).toMatchObject({ status: 'PENDING_DATA' })
+    expect(classified.items[0]?.calculation.result).toBeUndefined()
+    expect(getBatchConsolidation(db, uncertain.batchId).counts).toMatchObject({ calculated: 0, pending: 1 })
+    expect(new SqliteCalculationRepository(db).latestByDocument(uncertain.documentId)?.items[0]?.memory.status).toBe('CALCULATED')
+  })
+})
 
 describe('cálculo automático com parâmetros documentados no XML', () => {
   it('grava a conferência com IPI sem respostas fiscais e conserva a execução ao reabrir', () => {

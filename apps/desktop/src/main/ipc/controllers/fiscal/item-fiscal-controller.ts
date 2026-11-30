@@ -3,7 +3,7 @@ import { IPC_CHANNELS } from '@motor/contracts'
 import { activeDatabase } from '../../../platform/sqlite/database-runtime'
 import { batchOperations } from '../../../platform/operations/batch-operations'
 import { inputRecord, requiredInputText } from '../../validation/input'
-import { applyReusableFiscalAnswers, getItemFiscalContext, saveItemFiscalAnswers } from '../../../modules/fiscal/adapters/sqlite/item-fiscal-use-cases'
+import { applyReusableFiscalAnswers, getItemFiscalContext, saveDocumentPurchaseDecision, saveItemFiscalAnswers } from '../../../modules/fiscal/adapters/sqlite/item-fiscal-use-cases'
 import { validateItemFiscalAnswers } from '../../../modules/fiscal/domain/item-fiscal-answers'
 
 function text(raw: unknown, label: string): string {
@@ -19,6 +19,16 @@ export function registerItemFiscalHandlers(register: RegisterIpcRoute): void {
   })
   register(IPC_CHANNELS.GET_ITEM_FISCAL_CONTEXT, (_event, batchId: unknown, documentId: unknown, itemNumber: unknown) =>
     getItemFiscalContext(activeDatabase(), text(batchId, 'Lote'), text(documentId, 'Documento'), text(itemNumber, 'Item')))
+  register(IPC_CHANNELS.SAVE_DOCUMENT_PURCHASE_DECISION, (_event, raw: unknown) => {
+    if (batchOperations.busy) throw new Error('Aguarde ou pause a importação antes de classificar a nota.')
+    const input = inputRecord(raw)
+    if (input.decision !== 'RESALE' && input.decision !== 'OTHER') throw new Error('Escolha Revenda ou Outro tipo.')
+    saveDocumentPurchaseDecision(activeDatabase(), {
+      batchId: text(input.batchId, 'Lote'), documentId: text(input.documentId, 'Documento'),
+      requestId: text(input.requestId, 'Solicitação'), decision: input.decision,
+      ...(input.expectedRunId !== undefined ? { expectedRunId: text(input.expectedRunId, 'Execução anterior') } : {}),
+    })
+  })
   register(IPC_CHANNELS.SAVE_ITEM_FISCAL_ANSWERS, (_event, raw: unknown) => {
     if (batchOperations.busy) throw new Error('Aguarde ou pause a importação antes de salvar as respostas.')
     const input = inputRecord(raw)
