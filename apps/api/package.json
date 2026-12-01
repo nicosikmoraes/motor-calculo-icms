@@ -1,6 +1,6 @@
 {
   "name": "@motor/api",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "description": "API de contas, doações e pagamentos do ContabiliNico.",
   "author": "Nicolas Moraes",
   "private": true,
