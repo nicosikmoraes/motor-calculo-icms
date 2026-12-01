@@ -15,6 +15,15 @@ const paths: Record<string, readonly string[]> = {
   briefcase: ['M8 6V3h8v3', 'M3 6h18v15H3z', 'M3 11c5 4 13 4 18 0', 'M10 12h4v3h-4z'],
   refresh: ['M20 7a8 8 0 0 0-13-3L3 8', 'M3 3v5h5', 'M4 17a8 8 0 0 0 13 3l4-4', 'M16 16h5v5'],
   info: ['M12 8h.01M11 12h1v4h1', 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0'],
+  mail: ['M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z', 'm3 7 9 6 9-6'],
+  lock: ['M6 11h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1Z', 'M8 11V7a4 4 0 0 1 8 0v4'],
+  eye: ['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z', 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0'],
+  'eye-off': ['M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 3.1', 'M6.6 6.6C3.7 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6', 'M9.9 9.9a3 3 0 0 0 4.2 4.2', 'm3 3 18 18'],
+  heart: ['M19.5 13.6 12 21l-7.5-7.4A5 5 0 1 1 12 6.5a5 5 0 1 1 7.5 7.1Z'],
+  shield: ['M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z', 'm9 12 2 2 4-4'],
+  offline: ['M3 7h18v10H3z', 'M7 21h10M12 17v4'],
+  'arrow-left': ['M19 12H5', 'm12 19-7-7 7-7'],
+  alert: ['M12 9v4M12 17h.01', 'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z'],
 }
 </script>
 <template><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path v-for="(path, index) in paths[name] || paths['document-check']" :key="index" :d="path" /></svg></template>
