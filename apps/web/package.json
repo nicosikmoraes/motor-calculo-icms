@@ -1,0 +1,25 @@
+{
+  "name": "@motor/web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Landing pública do ContabiliNico: apresenta o app, oferece o download e recebe o apoio por cartão.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit -p tsconfig.json && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@motor/contracts": "workspace:*",
+    "@vitejs/plugin-vue": "^6.0.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.0.0",
+    "vitest": "^3.2.0",
+    "vue-tsc": "^3.0.0"
+  }
+}
