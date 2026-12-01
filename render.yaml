@@ -1,0 +1,61 @@
+# Blueprint do Render: a API NestJS e a landing pública, lidas do repositório a cada push na main.
+# Segredos (sync: false) não ficam aqui: são preenchidos no painel do Render na primeira criação.
+services:
+  - type: web
+    name: contabilinico-api
+    runtime: node
+    plan: free
+    region: ohio
+    branch: main
+    autoDeploy: true
+    # Só instala a API e o que ela importa (sem Electron). As migrations rodam no build porque o plano
+    # gratuito não tem pre-deploy; usam DIRECT_URL (conexão direta do Neon), veja prisma.config.ts.
+    buildCommand: >-
+      corepack enable &&
+      pnpm install --frozen-lockfile --filter @motor/api... &&
+      pnpm --filter @motor/api build &&
+      pnpm --filter @motor/api prisma:migrate-deploy
+    startCommand: pnpm --filter @motor/api start:prod
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: '24'
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATABASE_URL # Neon, URL com pooling (-pooler no host)
+        sync: false
+      - key: DIRECT_URL # Neon, URL direta (sem -pooler), usada pelas migrations
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: PAGAMENTO_ACCESS_TOKEN # Mercado Pago, credencial de teste (TEST-...)
+        sync: false
+      - key: PAGAMENTO_PUBLIC_KEY
+        sync: false
+      - key: PAGAMENTO_WEBHOOK_SECRET # assinatura secreta do webhook no painel do Mercado Pago
+        sync: false
+      - key: CORS_ORIGINS # endereço público da landing, ex.: https://contabilinico.onrender.com
+        sync: false
+
+  - type: web
+    name: contabilinico
+    runtime: static
+    branch: main
+    autoDeploy: true
+    buildCommand: >-
+      corepack enable &&
+      pnpm install --frozen-lockfile --filter @motor/web... &&
+      pnpm --filter @motor/web build
+    staticPublishPath: apps/web/dist
+    envVars:
+      - key: NODE_VERSION
+        value: '24'
+      - key: VITE_API_URL # endereço público da API, ex.: https://contabilinico-api.onrender.com
+        sync: false
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
