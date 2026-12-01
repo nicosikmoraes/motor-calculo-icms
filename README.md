@@ -10,10 +10,11 @@ divergências com rastreabilidade.
 
 ## Estado do projeto
 
-O desktop processa documentos fiscais localmente. A API atende contas de
-apoiador, login, permissões e doações com Stripe em ambiente de teste. A API
-também permite guardar e descartar rascunhos antes de abrir o checkout. As
-histórias US09 a US12 e seus critérios de aceite estão no
+**Versão 1.0.0.** O desktop processa documentos fiscais localmente. A API,
+publicada na nuvem, atende contas de apoiador, login, permissões, rascunhos e
+doações por cartão com o Mercado Pago em ambiente de teste, confirmadas por
+webhook assinado. A landing pública apresenta o produto, oferece o instalador e
+recebe o apoio pelo navegador. As histórias e seus critérios de aceite estão no
 [PRD](docs/prd.md).
 
 - [Protótipo público — cinco telas com dados fictícios](https://contabilinico-prototipo.balmygrove128.chatgpt.site)
@@ -22,6 +23,7 @@ histórias US09 a US12 e seus critérios de aceite estão no
 ## Stack
 
 - **Aplicativo fiscal:** Electron 38, Vue 3, TypeScript 5.9 e SQLite local.
+- **Landing pública:** Vue 3 + Vite, site estático que consome a API com JWT.
 - **API:** NestJS 12 em ESM, TypeScript 6, Prisma ORM 7 e PostgreSQL 16.
 - **Monorepo:** pnpm 10, com um único `pnpm-lock.yaml` na raiz.
 - **Qualidade:** Vitest 3 no desktop/pacotes fiscais, Vitest 4 e Oxlint na API.
@@ -31,8 +33,25 @@ contas, os pedidos de doação e as tentativas de pagamento da API.
 
 ## Em produção
 
-A partir da Entrega 3. O protótipo público demonstra a navegação com dados
-fictícios; não representa uma aplicação fiscal em produção.
+| Peça | Endereço |
+| --- | --- |
+| **Landing pública** (apresentação, download e apoio por cartão) | https://contabilinico.onrender.com |
+| **API NestJS** | https://contabilinico-api.onrender.com |
+| **Documentação interativa (Swagger)** | https://contabilinico-api.onrender.com/docs |
+| **Instalador Windows** | [Release mais recente](https://github.com/nicosikmoraes/motor-calculo-icms/releases/latest) |
+
+A landing e a API rodam no Render (plano gratuito); o PostgreSQL de produção está
+no Neon. O pagamento usa o **ambiente de testes do Mercado Pago**: use um
+[cartão de teste](https://www.mercadopago.com.br/developers/pt/docs/checkout-bricks/additional-content/your-integrations/test/cards)
+com o titular `APRO`. Arquitetura, variáveis e passo a passo em
+[Deploy público](docs/deploy.md); o mapa dos indicadores está em
+[Entrega 3](docs/entrega-3.md).
+
+> O plano gratuito hiberna por inatividade: a primeira visita pode levar cerca
+> de 1 minuto para acordar a API.
+
+O protótipo público da Entrega 1 continua disponível e demonstra a navegação
+com dados fictícios.
 
 ## Quick Start
 

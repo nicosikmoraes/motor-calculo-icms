@@ -1,8 +1,9 @@
 # ✅ Checklist — a ficha da disciplina
 
-> **Status: revisão da Entrega 2.** A API já atende contas de apoiador, login,
-> acesso por papel e doações de teste. Consulte o [mapa de evidências e tópicos
-> de ensaio](entrega-2.md). Cada item marcado deve ser explicado pelo autor.
+> **Status: Entrega 3 — v1.0.0 em produção.** Landing e API publicadas no
+> Render, banco no Neon e pagamento sandbox do Mercado Pago confirmado por webhook.
+> Consulte o [mapa de evidências e tópicos de ensaio](entrega-3.md) (e o da
+> [Entrega 2](entrega-2.md)). Cada item marcado deve ser explicado pelo autor.
 > A marcação registra as evidências técnicas. A explicação individual de cada
 > indicador é avaliada no vídeo e na arguição.
 
@@ -50,21 +51,26 @@
 ## RA4 — Prototipagem e Integração Frontend
 
 - [x] **ID14:** A API do backend expõe documentação Swagger atualizada e interativa.
-- [ ] **ID15:** Materializou o PRD em interfaces visuais (React/Angular/Vue) utilizando prototipagem assistida por IA.
-- [ ] **ID16:** A interface consome os dados reais da API NestJS de forma assíncrona, lidando corretamente com os tokens JWT.
+- [x] **ID15:** Materializou o PRD em interfaces visuais (React/Angular/Vue) utilizando prototipagem assistida por IA.
+  > Landing pública em Vue (`apps/web`) e telas do desktop em Vue, derivadas do protótipo e dos protótipos de design gerados com IA. Publicada em https://contabilinico.onrender.com.
+- [x] **ID16:** A interface consome os dados reais da API NestJS de forma assíncrona, lidando corretamente com os tokens JWT.
+  > A landing chama a API com `fetch`, guarda o JWT na `sessionStorage` e o envia como `Authorization: Bearer`; um 401 encerra a sessão. No desktop, o token fica no processo main.
 
 ## RA5 — Pipeline CI/CD e Implantação Contínua
 
-- [ ] **ID17:** As credenciais e variáveis sensíveis (como a DATABASE_URL da nuvem) estão seguras, ocultas do GitHub e injetadas corretamente via ConfigModule e variáveis de ambiente da plataforma de hospedagem.
-  > Parte local preparada na Atividade 08: `.env` ignorado, `.env.example` versionado, `ConfigModule` global e dotenv na CLI Prisma. Injeção de produção continua pendente.
+- [x] **ID17:** As credenciais e variáveis sensíveis (como a DATABASE_URL da nuvem) estão seguras, ocultas do GitHub e injetadas corretamente via ConfigModule e variáveis de ambiente da plataforma de hospedagem.
+  > Segredos só nas variáveis do Render (`sync: false` no `render.yaml`, `JWT_SECRET` gerado pela plataforma), lidos pelo `ConfigModule`. `.env` ignorado e `.env.example` versionado.
 - [x] **ID18:** Configurou esteira de CI (Continuous Integration) via GitHub Actions para validação automática de código (testes/linting) antes do merge.
-  > Workflows da API e do instalador Windows, com lint da API, tipagem, testes e builds. `explicacao` implementa o Portão de Entendimento.
-- [ ] **ID19:** Realizou o deploy da aplicação em domínio público (nuvem), conectada a um banco de dados relacional em produção (recomenda-se Neon.tech ou Vercel Postgres combinados com o Connection Pooling do Prisma).
+  > Workflows da API, da landing e do instalador Windows, com lint, tipagem, testes e builds; `testes`, `windows` e `explicacao` são obrigatórias no ruleset da `main`. `explicacao` implementa o Portão de Entendimento.
+- [x] **ID19:** Realizou o deploy da aplicação em domínio público (nuvem), conectada a um banco de dados relacional em produção (recomenda-se Neon.tech ou Vercel Postgres combinados com o Connection Pooling do Prisma).
+  > Landing e API no Render via Blueprint (`render.yaml`), deploy automático a cada merge na `main`; PostgreSQL de produção no Neon, com migrations pela conexão direta.
 
 ## RA6 — Integração de Meios de Pagamento
 
-- [ ] **ID20:** Especificou e implementou o fluxo de pagamento com integração a um gateway (Mercado Pago ou Stripe) em ambiente sandbox, modelando as entidades de pedido e pagamento.
-- [ ] **ID21:** Tratou a confirmação assíncrona via webhook com verificação de assinatura, mantendo o status do pedido consistente e as chaves de API fora do repositório.
+- [x] **ID20:** Especificou e implementou o fluxo de pagamento com integração a um gateway (Mercado Pago ou Stripe) em ambiente sandbox, modelando as entidades de pedido e pagamento.
+  > Mercado Pago sandbox: pedido criado no servidor, cartão tokenizado pelo Card Payment Brick e cobrança pelo valor gravado. `DonationOrder` 1:N `Payment`. Conferido em produção.
+- [x] **ID21:** Tratou a confirmação assíncrona via webhook com verificação de assinatura, mantendo o status do pedido consistente e as chaves de API fora do repositório.
+  > Webhook com verificação da `x-signature` antes de qualquer consulta (401 sem assinatura válida), estado consistente sob repetição e atraso; chaves fora do repositório.
 
 ---
 
