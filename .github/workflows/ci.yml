@@ -60,6 +60,13 @@ jobs:
       - name: Testes das ferramentas do repositório
         run: pnpm test:tooling
 
+      # Landing pública (apps/web): tipos, testes do cliente da API e build do site estático.
+      - name: Testes da landing
+        run: pnpm --filter @motor/web test
+
+      - name: Build da landing (confere os tipos)
+        run: pnpm --filter @motor/web build
+
       - name: Gerar o client do Prisma
         run: pnpm --filter @motor/api prisma:generate
 
