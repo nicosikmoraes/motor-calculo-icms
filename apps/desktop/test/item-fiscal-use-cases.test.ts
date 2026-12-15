@@ -137,6 +137,23 @@ describe('classificação da nota para revenda', () => {
     expect(getItemFiscalContext(db, uncertain.batchId, uncertain.documentId, '1').questions).toEqual([])
   })
 
+  it('reprocessa nota antiga de revenda que ficou pendente pelo limite anterior da MVA', () => {
+    const purchase = laterNote({ environmentCode: '1', issuedAt: '2026-11-03T12:00:00-03:00', items: [product] })
+    const repository = new SqliteCalculationRepository(db)
+    const legacy = repository.save({ ...purchase, engineVersion: 'XML_CATALOG_4', requestId: 'mva-limite-antigo',
+      items: [{ itemNumber: '1', memory: {
+        schemaVersion: 1, status: 'PENDING_RULE', component: 'ICMS_ST', reason: 'Catálogo conferido até 2026-10-12.', steps: [],
+        inputs: [
+          { name: 'automaticCatalogCalculation', value: 'XML_CATALOG_4', source: 'DERIVED/INTERSTATE_XML_AND_PR_RULE', treatment: 'INCLUDED' },
+          { name: 'documentPurchaseDecision', value: 'RESALE', source: 'USER/document_purchase', treatment: 'INCLUDED' },
+        ],
+      } }] })
+    expect(applyAutomaticXmlCalculations(db, purchase.batchId)).toBe(1)
+    expect(summary(purchase.batchId).items[0]?.calculation).toMatchObject({ status: 'CALCULATED' })
+    expect(repository.latestByDocument(purchase.documentId)?.previousRunId).toBe(legacy.id)
+    expect(applyAutomaticXmlCalculations(db, purchase.batchId)).toBe(0)
+  })
+
   it('pede destinação antes de totalizar um cálculo automático anterior de consumidor final', () => {
     const uncertain = laterNote({ environmentCode: '1', finalConsumerIndicator: '1', items: [product] })
     const old = saveXml(uncertain)

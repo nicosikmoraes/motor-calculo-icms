@@ -30,6 +30,11 @@ export function entryAutomationReview(nfe: NormalizedNfe, item: NormalizedNfeIte
   }
   const selection = selectParanaStMva({ operationDate: date, ncm: item.ncm, cest: item.cest })
   if (selection.status === 'FOUND') return undefined
+  if (selection.status === 'OUTSIDE_COVERAGE') return {
+    category: 'OUTSIDE_CATALOG', title: 'Data fora da cobertura do catálogo de MVA',
+    reason: selection.reason,
+    nextAction: 'Consulte a tabela aplicável à data da operação.',
+  }
   const suggested = classificationCandidates(date, item).filter(row => row.suggested)
   if (suggested.length === 1) return {
     category: 'CLASSIFICATION_SUGGESTION', title: 'Classificação sugerida pela descrição',

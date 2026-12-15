@@ -1,9 +1,10 @@
 import { pendingCalculation, type CalculationComponentMemory } from './calculation-memory'
 import { compareDeclared } from './declared-comparison'
 import { compareDecimals, decimalText, divideDecimals, multiplyDecimals, roundMoney } from './decimal'
+import { PARANA_SPECIFIC_ST_MVA_RULE } from './parana-specific-st-mva'
 
 export const PARANA_FCP_ST_RULE = {
-  id: 'PARANA_FCP_ST_2', version: 2, rate: '2', validFrom: '2019-07-04', verifiedThrough: '2026-10-12',
+  id: 'PARANA_FCP_ST_2', version: 3, rate: '2', validFrom: '2019-07-04', verifiedThrough: '2026-12-15', supportedThrough: '2027-12-31',
   legalBasis: 'Lei PR 11.580/1996, art. 14A; RICMS/PR, Anexo XII, arts. 1º, 2º, II, a, e 4º; Anexo IX, art. 1º, §§ 9º e 10; Lei PR 20.554/2021, arts. 2º e 5º',
   sourceUrl: 'https://www.legislacao.pr.gov.br/legislacao/pesquisarAto.do?action=exibir&codAto=278020&codTipoAto=1&tipoVisualizacao=compilado',
 } as const
@@ -17,8 +18,10 @@ export function paranaFcpStCoverage(date?: string, ncm?: string, context?: { veh
     || new Date(date).toISOString().slice(0, 10) !== date || !ncm || !/^\d{8}$/.test(ncm)) {
     return { status: 'MISSING_DATA', reason: 'Confirme data válida e NCM de oito dígitos para conferir o FCP-ST.' }
   }
-  if (date < PARANA_FCP_ST_RULE.validFrom || date > PARANA_FCP_ST_RULE.verifiedThrough) return {
-    status: 'OUTSIDE_COVERAGE', reason: 'A versão do FCP-ST foi conferida para operações de 04/07/2019 a 12/10/2026. Outra data exige atualização da regra.' }
+  const supportedThrough = context?.vehicleStConditionsConfirmed || context?.fuelStConditionsConfirmed
+    ? PARANA_SPECIFIC_ST_MVA_RULE.verifiedThrough : PARANA_FCP_ST_RULE.supportedThrough
+  if (date < PARANA_FCP_ST_RULE.validFrom || date > supportedThrough) return {
+    status: 'OUTSIDE_COVERAGE', reason: `A versão do aplicativo cobre este FCP-ST de ${PARANA_FCP_ST_RULE.validFrom} a ${supportedThrough}.` }
   if (context?.vehicleStConditionsConfirmed && ['8702','8703','8704','8711'].some(prefix => ncm.startsWith(prefix))) {
     return date >= '2021-08-04' ? { status: 'COVERED', category: 'Veículos automotores novos sob ST, art. 14A, IX' }
       : { status: 'UNLISTED', reason: 'Operação anterior aos efeitos do adicional para veículos da Lei 20.554/2021 (04/08/2021).' }
@@ -74,7 +77,7 @@ export function calculateParanaFcpSt(input: ParanaFcpStInput): CalculationCompon
       rule: { id: PARANA_FCP_ST_RULE.id, version: PARANA_FCP_ST_RULE.version, legalBasis: PARANA_FCP_ST_RULE.legalBasis },
       inputs: [...inputs.map(entry => ({ ...entry, treatment: 'INCLUDED' as const })),
         { name: 'fcpStRule', value: JSON.stringify({ ...PARANA_FCP_ST_RULE, category: coverage.category }),
-          source: 'RULE/PARANA_FCP_ST_2/v2', treatment: 'INCLUDED' }],
+          source: `RULE/${PARANA_FCP_ST_RULE.id}/v${PARANA_FCP_ST_RULE.version}`, treatment: 'INCLUDED' }],
       steps: [{ name: 'FCP-ST', operation: 'base ST calculada × 2/100; sem dedução de ICMS próprio ou compensação de créditos',
         inputs: { base, rate: PARANA_FCP_ST_RULE.rate }, result: result.amount, rounding: { scale: 2, mode: 'HALF_UP' } }],
       result, ...(input.declared ? { declared: { ...input.declared } } : {}),

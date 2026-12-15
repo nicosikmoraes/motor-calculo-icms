@@ -1,8 +1,9 @@
 {
   "id": "pr-st-mva-1245-2025",
-  "version": 1,
+  "version": 2,
   "validFrom": "2026-04-01",
-  "verifiedThrough": "2026-10-12",
+  "verifiedThrough": "2026-12-15",
+  "supportedThrough": "2027-12-31",
   "legalBasis": "Resolução SEFA/PR 571/2019, arts. 12 e 16, na redação da Resolução SEFA/PR 1245/2025",
   "sourceUrl": "https://www.legislacao.pr.gov.br/legislacao/listarAtosAno.do?action=exibirImpressao&codAto=381258",
   "sourceSha256": "3236c8b0aad03a2f32c6c98c3daa9ffd89e9a7f22ece658d0dc97e40c27e457c",

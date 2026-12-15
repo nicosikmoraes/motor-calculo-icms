@@ -16,7 +16,7 @@ export function isAutomaticXmlCalculation(memory: { inputs: readonly { name: str
 }
 export function isAutomaticCalculation(memory: { inputs: readonly { name: string; value?: string }[] }): boolean {
   return isAutomaticXmlCalculation(memory) || memory.inputs.some(input => input.name === 'automaticCatalogCalculation'
-    && (input.value === AUTOMATIC_CATALOG_VERSION || input.value === 'XML_CATALOG_3' || input.value === 'XML_CATALOG_2' || input.value === 'XML_CATALOG_1'))
+    && (input.value === AUTOMATIC_CATALOG_VERSION || ['XML_CATALOG_4', 'XML_CATALOG_3', 'XML_CATALOG_2', 'XML_CATALOG_1'].includes(input.value ?? '')))
 }
 
 /** Resultados automáticos anteriores à triagem ficam no histórico até confirmar a destinação. */

@@ -24,6 +24,17 @@ describe('ST automática de compras interestaduais para PR',()=>{
   expect(calculate(note,{...product,cfop:'5102'})).toBeUndefined()
   expect(calculateAutomaticItem(original,product,original.recipient?.taxId)?.status).toBe('UNSUPPORTED')
  })
+ it.each(['2026-10-13', '2027-01-01', '2027-12-31'])('calcula MVA e FCP-ST na data %s', date => {
+  const result = calculate({ ...note, issuedAt: `${date}T12:00:00-03:00` })
+  expect(result?.status).toBe('CALCULATED')
+  expect(result?.result?.amount).toBe('27.88')
+  expect(result?.additionalComponents?.[0]?.result?.amount).toBe('3.47')
+  expect(result?.inputs.find(input => input.name === 'mvaCatalogRow')?.value).toContain('"verifiedThrough":"2026-12-15","supportedThrough":"2027-12-31"')
+ })
+ it('indica a cobertura do aplicativo para operações após 2027', () => {
+  const result = calculate({ ...note, issuedAt: '2028-01-01T12:00:00-03:00' })
+  expect(result).toMatchObject({ status: 'PENDING_RULE', reason: expect.stringContaining('2027-12-31') })
+ })
  it('reconhece a entrada CFOP 2 emitida pela compradora sem converter o CFOP do fornecedor',()=>{
   const ownNote={...note,operationDirection:'0',issuer:{...note.recipient!,taxRegimeCode:'3'},recipient:{...note.issuer}}
   const result=calculateAutomaticInterstateEntry(ownNote,{...product,cfop:'2102'},ownNote.issuer.taxId)
