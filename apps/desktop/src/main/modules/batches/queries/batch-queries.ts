@@ -153,11 +153,22 @@ export function queryBatchDetail(connection: SqliteDatabase, batchId: string, ru
         ...(normalized.recipient?.name ? { recipientName: normalized.recipient.name } : {}),
         ...(normalized.recipient?.taxId ? { recipientTaxId: normalized.recipient.taxId } : {}),
         items: normalized.items.map((item) => {
+          const rawSaved = memories.get(item.itemNumber)
           const selectedAssessment = selectedAssessments?.get(id)?.[item.itemNumber] ?? ruleAssessments?.[item.itemNumber]
           const entryExclusion = decision === 'OTHER' ? OTHER_PURCHASE_REASON
             : paranaInterstateEntryExclusionReason(normalized, item.cfop, companyCnpj)
               ?? (decision === 'RESALE' && !canReviewPurchaseItem(normalized, item, companyCnpj) ? 'Item fora do total da NF-e.' : undefined)
           const automationReview = !decision && !fiscalBlocks.get(id) ? entryAutomationReview(normalized, item, companyCnpj) : undefined
+          const onHold = !decision && rawSaved ? holdUnconfirmedPurchaseResult(normalized, item, companyCnpj, rawSaved) : undefined
+          const classification = classifyFiscalItem(
+            companyId, normalized.issuer.taxIdType === 'CNPJ' ? normalized.issuer.taxId : undefined,
+            item.supplierProductCode, normalized.issuedAt, profilesByCompany.get(companyId ?? '') ?? [],
+            productsByCompany.get(companyId ?? '') ?? [],
+          )
+          const automaticProfile = classification.classification !== 'CLASSIFICADO' && rawSaved
+            && !onHold && !entryExclusion && !fiscalBlocks.get(id) && !state.reason
+            && canReviewPurchaseItem(normalized, item, companyCnpj) && isAutomaticCalculation(rawSaved)
+            && itemCalculationStatus(rawSaved) === 'CALCULATED'
           return {
             itemNumber: item.itemNumber,
             ...(automationReview ? { entryAutomationReview: automationReview } : {}),
@@ -168,8 +179,6 @@ export function queryBatchDetail(connection: SqliteDatabase, batchId: string, ru
               ? { entryReviewReasons: entryReviewFindings(normalized, item, decision === 'RESALE' ? { destination: 'RESALE', destinationBasis: 'CONFIRMED' }
                 : readItemFiscalAnswers(memories.get(item.itemNumber))).findings.map(f => f.reason) } : {}),
             calculation: (() => {
-              const rawSaved = memories.get(item.itemNumber)
-              const onHold = !decision && rawSaved ? holdUnconfirmedPurchaseResult(normalized, item, companyCnpj, rawSaved) : undefined
               if (onHold) return onHold
               const saved = rawSaved ? { memory: { ...fiscalCalculationView(rawSaved), schemaVersion: 1 as const } } : undefined
               if (decision && saved && run) return { ...saved.memory, runId: run.id, engineVersion: run.engineVersion }
@@ -191,12 +200,10 @@ export function queryBatchDetail(connection: SqliteDatabase, batchId: string, ru
             ...(selectedAssessment ? { ruleAssessment: selectedAssessment } : {}),
             ...(runId && ruleAssessments?.[item.itemNumber]
               ? { originalRuleAssessment: ruleAssessments[item.itemNumber] } : {}),
-            ...classifyFiscalItem(
-              companyId, normalized.issuer.taxIdType === 'CNPJ' ? normalized.issuer.taxId : undefined,
-              item.supplierProductCode, normalized.issuedAt,
-              profilesByCompany.get(companyId ?? '') ?? [],
-              productsByCompany.get(companyId ?? '') ?? [],
-            ),
+            ...(automaticProfile ? {
+              classification: 'CLASSIFICADO' as const, classificationReason: 'AUTOMATIC_PROFILE' as const,
+              fiscalProfileName: 'Perfil fiscal automático',
+            } : classification),
             ...(item.supplierProductCode ? { supplierProductCode: item.supplierProductCode } : {}),
             ...(item.description ? { description: item.description } : {}),
             ...(item.ncm ? { ncm: item.ncm } : {}),

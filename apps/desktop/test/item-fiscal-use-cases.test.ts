@@ -61,11 +61,48 @@ describe('classificação da nota para revenda', () => {
     expect(classified.items.map(item => item.calculation.additionalComponents?.[0]?.result)).toEqual(
       summary(standard.batchId).items.map(item => item.calculation.additionalComponents?.[0]?.result),
     )
+    expect(classified.items[0]).toMatchObject({ classification: 'CLASSIFICADO', classificationReason: 'AUTOMATIC_PROFILE' })
+    expect(classified.items[0]?.calculation.inputs).toContainEqual(expect.objectContaining({ name: 'previousPurchasePendingReason' }))
     expect(getBatchConsolidation(db, uncertain.batchId).counts).toMatchObject({ calculated: 2, pending: 0 })
     expect(getItemFiscalContext(db, uncertain.batchId, uncertain.documentId, '2').questions).toEqual([])
     saveDocumentPurchaseDecision(db, request)
     expect(applyAutomaticXmlCalculations(db, uncertain.batchId)).toBe(0)
     expect(summary(uncertain.batchId).purchaseReview?.runId).toBe(classified.purchaseReview?.runId)
+  })
+
+  it('recalcula revenda com CEST divergente e descrição compatível com o catálogo ao atualizar lote antigo', () => {
+    const gloss = { ...product, description: 'Gloss labial', ncm: '33041000', cest: '2000900' }
+    const standard = laterNote({ environmentCode: '1', items: [gloss] })
+    expect(applyAutomaticXmlCalculations(db, standard.batchId)).toBe(1)
+
+    const divergent = laterNote({ environmentCode: '1', items: [{ ...gloss, cest: '2800900' }] })
+    expect(applyAutomaticXmlCalculations(db, divergent.batchId)).toBe(0)
+    const repository = new SqliteCalculationRepository(db)
+    const pending = repository.latestByDocument(divergent.documentId)!
+    const memory = pending.items[0]!.memory
+    expect(memory.status).toBe('PENDING_RULE')
+    const legacy = repository.save({ ...divergent, engineVersion: 'XML_CATALOG_3', requestId: 'revenda-antiga', previousRunId: pending.id,
+      items: [{ itemNumber: '1', memory: { ...memory, inputs: [
+        ...memory.inputs.map(input => input.name === 'automaticCatalogCalculation' ? { ...input, value: 'XML_CATALOG_3' } : input),
+        { name: 'documentPurchaseDecision', value: 'RESALE', source: 'USER/document_purchase', treatment: 'INCLUDED' },
+      ] } }] })
+
+    expect(applyAutomaticXmlCalculations(db, divergent.batchId)).toBe(1)
+    const classified = summary(divergent.batchId)
+    expect(classified.purchaseReview?.decision).toBe('RESALE')
+    expect(classified.items[0]?.calculation.result).toEqual(summary(standard.batchId).items[0]?.calculation.result)
+    expect(classified.items[0]?.calculation.additionalComponents?.[0]?.result)
+      .toEqual(summary(standard.batchId).items[0]?.calculation.additionalComponents?.[0]?.result)
+    expect(classified.items[0]?.calculation.inputs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'originalXmlCest', value: '2800900' }),
+      expect.objectContaining({ name: 'assumedCest', value: '2000900' }),
+      expect.objectContaining({ name: 'previousPurchasePendingReason', value: memory.reason }),
+    ]))
+    const report = buildReportData(queryBatchDetail(db, divergent.batchId), { appVersion: 'test', generatedAt: timestamp })
+    expect(createExcelWorkbook(report).getWorksheet('Produtos')?.getColumn(7).values)
+      .toContainEqual(expect.stringContaining('CEST assumido: 2000900 · Pendência anterior'))
+    expect(repository.latestByDocument(divergent.documentId)?.previousRunId).toBe(legacy.id)
+    expect(applyAutomaticXmlCalculations(db, divergent.batchId)).toBe(0)
   })
 
   it('exclui a nota inteira dos totais e da planilha, inclusive quando havia cálculo anterior', () => {

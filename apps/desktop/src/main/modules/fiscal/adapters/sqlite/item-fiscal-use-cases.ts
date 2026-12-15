@@ -51,11 +51,20 @@ function target(database: SqliteDatabase, batchId: string, documentId: string, i
   return { ...result, item, externalBlock }
 }
 
-function withPurchaseDecision(memory: CalculationMemory, decision: DocumentPurchaseDecision, nfe: NormalizedNfe): CalculationMemory {
+function withPurchaseDecision(memory: CalculationMemory, decision: DocumentPurchaseDecision, nfe: NormalizedNfe,
+  previous?: CalculationMemory): CalculationMemory {
+  const history = previous?.inputs.find(input => input.name === 'previousPurchasePendingReason')
+  const priorPending = previous && readDocumentPurchaseDecision(previous) !== 'OTHER'
+    ? itemCalculationComponents(previous).find(component => component.status === 'PENDING_RULE' || component.status === 'PENDING_DATA')
+    : undefined
+  const priorReason = history?.value ?? priorPending?.reason
+    ?? (memory.inputs.some(input => input.name === 'assumedCest') ? 'O CEST do XML não correspondia ao catálogo.' : undefined)
+    ?? (nfe.finalConsumerIndicator !== '0' ? 'A destinação precisou ser confirmada em relação ao XML.' : undefined)
   return { ...memory, inputs: [...memory.inputs, {
     name: PURCHASE_DECISION_INPUT, value: decision, source: 'USER/document_purchase',
     treatment: decision === 'OTHER' ? 'EXCLUDED' : 'INCLUDED',
-  }, { name: 'xmlFinalConsumerIndicator', value: nfe.finalConsumerIndicator ?? 'ABSENT', source: 'XML/indFinal', treatment: 'UNDECIDED' }] }
+  }, { name: 'xmlFinalConsumerIndicator', value: nfe.finalConsumerIndicator ?? 'ABSENT', source: 'XML/indFinal', treatment: 'UNDECIDED' },
+  ...(priorReason ? [{ name: 'previousPurchasePendingReason', value: priorReason, source: 'HISTORY/purchase_review', treatment: 'EXCLUDED' as const }] : [])] }
 }
 
 function automaticMemoryWithAllocation(memory: CalculationMemory, allocationSteps: CalculationMemory['steps']): CalculationMemory {
@@ -89,6 +98,7 @@ export function saveDocumentPurchaseDecision(database: SqliteDatabase, input: Sa
   }
   const items = nfe.items.map(item => {
     const allocated = allocations?.get(item.itemNumber)
+    const previous = latest?.items.find(entry => entry.itemNumber === item.itemNumber)?.memory
     let memory: CalculationMemory
     if (decision === 'OTHER') memory = pendingCalculation('UNSUPPORTED', OTHER_PURCHASE_REASON)
     else if (!canReviewPurchaseItem(nfe, item, companyCnpj)) memory = pendingCalculation('UNSUPPORTED',
@@ -99,7 +109,7 @@ export function saveDocumentPurchaseDecision(database: SqliteDatabase, input: Sa
       memory = result ? automaticMemoryWithAllocation(result, allocated.steps)
         : pendingCalculation('PENDING_RULE', 'Os dados do XML e as regras disponíveis não permitem calcular este item automaticamente.')
     }
-    return { itemNumber: item.itemNumber, memory: withPurchaseDecision(memory, decision, nfe) }
+    return { itemNumber: item.itemNumber, memory: withPurchaseDecision(memory, decision, nfe, previous) }
   })
   repository.save({ batchId, documentId, requestId, engineVersion: AUTOMATIC_CATALOG_VERSION, items,
     ...(latest ? { previousRunId: latest.id } : {}) })
@@ -508,7 +518,7 @@ export function applyAutomaticXmlCalculations(database: SqliteDatabase, batchId:
         changed = true
         if (memory.status === 'CALCULATED' && !memory.additionalComponents?.some(component => component.status !== 'CALCULATED')) calculated++
         const result = automaticMemoryWithAllocation(memory, allocated.steps)
-        return { itemNumber: item.itemNumber, memory: decision ? withPurchaseDecision(result, decision, document.normalized) : result }
+        return { itemNumber: item.itemNumber, memory: decision ? withPurchaseDecision(result, decision, document.normalized, previous) : result }
       }
       return { itemNumber: item.itemNumber, memory: previous ?? memorySnapshot(buildItemFiscalContext(document.normalized, item, {}, undefined, undefined, block, companyCnpj).calculation) }
     })

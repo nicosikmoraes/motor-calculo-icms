@@ -42,6 +42,9 @@ export function buildSimpleExcelItemRows(report: ReportData): { rows: Value[][];
     if (amount !== undefined && fcpAmount === undefined) type += ` — FCP ${status(fcp).toLowerCase()}`
     if (amount !== undefined && entry?.authorization === 'UNVERIFIED') type += ' (provisório)'
     if (entry?.environment === '2') type += ' (homologação)'
+    const assumedCest = memory?.inputs.find(input => input.name === 'assumedCest')?.value
+    if (amount !== undefined && assumedCest) type += ` · CEST assumido: ${assumedCest}`
+    if (amount !== undefined && memory?.inputs.some(input => input.name === 'previousPurchasePendingReason')) type += ' · Pendência anterior'
     if (amount === undefined || fcpAmount === undefined) partial = true
     if (item.declaredIcmsAmount !== undefined && /^\d+(?:\.\d{1,2})?$/.test(item.declaredIcmsAmount)) declaredTotal = addDecimals(declaredTotal, item.declaredIcmsAmount)
     else if (item.declaredIcmsAmount !== undefined) partial = true
