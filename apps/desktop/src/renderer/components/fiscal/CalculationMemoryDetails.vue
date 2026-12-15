@@ -4,8 +4,10 @@ import { computed } from 'vue'
 
 const props = defineProps<{ calculation: ItemCalculationSummary }>()
 const components = computed(() => itemCalculationComponents(props.calculation))
-const visibleInputs = (component: ItemCalculationSummary) => component.inputs.filter(input => !['fiscalAnswers', 'answerRequestId', 'answerReuseScope', 'definitionAtSave', 'reuseDefinitionId', 'reuseSourceRunId'].includes(input.name))
+const visibleInputs = (component: ItemCalculationSummary) => component.inputs.filter(input => !['fiscalAnswers', 'answerRequestId', 'answerReuseScope', 'definitionAtSave', 'reuseDefinitionId', 'reuseSourceRunId', 'previousPurchasePendingReason'].includes(input.name))
 const reused = computed(() => props.calculation.inputs.some(input => input.name === 'reuseDefinitionId'))
+const priorPendingReason = computed(() => props.calculation.inputs.find(input => input.name === 'previousPurchasePendingReason')?.value)
+const assumedCest = computed(() => props.calculation.inputs.find(input => input.name === 'assumedCest')?.value)
 const comparisonLabels = { MATCH: 'Confere', WITHIN_TOLERANCE: 'Dentro da tolerância', DIFFERENT: 'Divergência', NOT_DECLARED: 'Não informado no XML', INVALID_DECLARED: 'Valor declarado inválido' }
 </script>
 
@@ -13,6 +15,8 @@ const comparisonLabels = { MATCH: 'Confere', WITHIN_TOLERANCE: 'Dentro da toler�
   <details class="calculation-memory">
     <summary>{{ documentaryTaxReview(calculation) ? 'Dados documentais preservados · sem apuração' : itemCalculationStatus(calculation) === 'CALCULATED' ? 'Memória do cálculo' : 'Cálculo fiscal pendente' }}</summary>
     <p v-if="calculation.reviewReason">{{ calculation.reviewReason }}</p>
+    <p v-if="priorPendingReason"><strong>Histórico da pendência.</strong> {{ priorPendingReason }}</p>
+    <p v-if="assumedCest">Estimativa com CEST {{ assumedCest }} assumido pela descrição do produto. O CEST original consta nas entradas.</p>
     <div v-for="component in components" :key="component.component ?? component.result?.component ?? 'ICMS'" class="calculation-body">
       <p><strong>{{ taxComponentLabel(component.component ?? component.result?.component) }}</strong></p>
       <p v-if="component.reason">{{ component.reason }}</p>

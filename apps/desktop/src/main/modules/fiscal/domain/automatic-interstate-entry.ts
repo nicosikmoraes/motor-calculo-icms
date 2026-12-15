@@ -3,11 +3,14 @@ import { addDecimals, compareDecimals, multiplyDecimals, divideDecimals, roundMo
 import type { ItemFiscalAnswers } from '@motor/contracts'
 import { purchaseStScope, buildPurchaseStContext } from './purchase-st-context'
 import { CONFIRMED_RESALE_ANSWERS, PURCHASE_DESTINATION_PENDING } from './purchase-destination-policy'
+import { classificationCandidates } from './product-classification-review'
+
+export const AUTOMATIC_CATALOG_VERSION = 'XML_CATALOG_4'
 
 /** Estimativa da entrada: não atesta ausência de pagamento anterior ou condições comerciais não contidas no XML. */
 export function calculateAutomaticInterstateEntry(nfe: NormalizedNfe, item: NormalizedNfeItem, companyCnpj?: string, resaleConfirmed = false): CalculationMemory | undefined {
   if (paranaInterstateEntryExclusionReason(nfe, item.cfop, companyCnpj)) return undefined
-  const marker = { name: 'automaticCatalogCalculation', value: 'XML_CATALOG_3', source: 'DERIVED/INTERSTATE_XML_AND_PR_RULE', treatment: 'INCLUDED' as const }
+  const marker = { name: 'automaticCatalogCalculation', value: AUTOMATIC_CATALOG_VERSION, source: 'DERIVED/INTERSTATE_XML_AND_PR_RULE', treatment: 'INCLUDED' as const }
   const purpose = { name: 'calculationPurpose', value: 'INTERSTATE_ENTRY_ST_ESTIMATE', source: 'USER_POLICY/INTERSTATE_PURCHASES_PR', treatment: 'INCLUDED' as const }
   const pending = (reason: string, status: 'PENDING_RULE' | 'PENDING_DATA' | 'UNSUPPORTED' = 'PENDING_DATA'): CalculationMemory => ({ ...pendingCalculation(status, reason, [marker, purpose]), component: 'ICMS_ST' })
   try {
@@ -25,8 +28,20 @@ export function calculateAutomaticInterstateEntry(nfe: NormalizedNfe, item: Norm
     const simple = supplier.taxRegimeCode === '1'
     if (!(simple ? ['101','102'].includes(tax.csosn ?? '') : supplier.taxRegimeCode === '3' && tax.cst === '00')) return pending('Regime ou CST/CSOSN exige regra própria; não se presume tributação normal ou ausência de imposto.', 'PENDING_RULE')
     if (specificStSector(item.ncm,item.cest,item.fuelAnpCode) || [tax.baseReductionPercent,tax.stBaseReductionPercent].some(v=>v !== undefined && compareDecimals(v,'0')>0) || [tax.monophaseAmount,tax.monophaseRetainedAmount,tax.monophasePreviouslyRetainedAmount].some(v=>v !== undefined)) return pending('Mercadoria com regra setorial, monofásica ou redução de base exige enquadramento específico.', 'PENDING_RULE')
-    const scope = purchaseStScope(nfe,item,{},companyCnpj)
+    let scope = purchaseStScope(nfe,item,{},companyCnpj)
     if (!scope) return pending('A operação não corresponde à compra interestadual da empresa no Paraná.', 'UNSUPPORTED')
+    let effectiveItem = item
+    if (resaleConfirmed && scope.catalog.status !== 'FOUND') {
+      const candidates = classificationCandidates(nfe.issuedAt?.slice(0,10), item).filter(row => row.suggested)
+      if (candidates.length === 1 && !specificStSector(item.ncm, candidates[0]!.cest, item.fuelAnpCode)) {
+        const proposed = { ...item, cest: candidates[0]!.cest }
+        const proposedScope = purchaseStScope(nfe, proposed, {}, companyCnpj)
+        if (proposedScope?.catalog.status === 'FOUND') {
+          effectiveItem = proposed
+          scope = proposedScope
+        }
+      }
+    }
     if (scope.catalog.status !== 'FOUND') return pending(scope.catalog.reason, 'PENDING_RULE')
     if (item.productAmount === undefined) return pending('Informe o valor do produto.')
     const coverage = paranaFcpStCoverage(nfe.issuedAt?.slice(0,10),item.ncm)
@@ -48,10 +63,15 @@ export function calculateAutomaticInterstateEntry(nfe: NormalizedNfe, item: Norm
       stBuyerLiabilityConfirmed:true, stMvaFallbackConfirmed:true, stSimpleDeductionConfirmed:true,
       stMvaMode:simple?'CATALOG_ORIGINAL':'CATALOG_INTERSTATE', stInternalRate:cosmetics?'23':'19.5', stOwnOperationRate:ownRate,
       fcpStApplicableConfirmed:fcp, stInternalRateIncludesFcp:false, ...(discountTreatment?{discountTreatment}:{}) }
-    const context=buildPurchaseStContext(nfe,item,answers,scope)
+    const assumedClassification = effectiveItem !== item
+    const context=buildPurchaseStContext(nfe,effectiveItem,answers,scope)
     const provenance=(memory: CalculationComponentMemory): CalculationComponentMemory=>({...memory,inputs:[marker,purpose,...memory.inputs.map(input=>({...input,
       source:input.source.startsWith('USER/') || input.source==='CONFIRMED_CONTEXT' ? ['internalRate','mvaAdjustmentInternalRate'].includes(input.name)?'RULE/PR_11580_ART14':input.name==='ownOperationRate'&&!simple?'XML/pICMS':'USER_POLICY/AUTOMATIC_ENTRY_ESTIMATE':input.source==='ITEM_VALUES'?'XML/item':input.source })),
-      { name:'entryCalculationAssumptions', value:JSON.stringify({destination:'RESALE',baseMethod:'MVA',legalDescription:'XML_NCM_CEST_MATCH',priorPayments:'NOT_VERIFIED',liability:'NOT_VERIFIED',discount:discountTreatment??'NONE'}),source:'USER_POLICY/AUTOMATIC_ENTRY_ESTIMATE',treatment:'UNDECIDED'}]})
+      { name:'entryCalculationAssumptions', value:JSON.stringify({destination:'RESALE',baseMethod:'MVA',legalDescription:assumedClassification ? 'PRODUCT_DESCRIPTION_ASSUMPTION' : 'XML_NCM_CEST_MATCH',priorPayments:'NOT_VERIFIED',liability:'NOT_VERIFIED',discount:discountTreatment??'NONE'}),source:'USER_POLICY/AUTOMATIC_ENTRY_ESTIMATE',treatment:'UNDECIDED'},
+      ...(assumedClassification ? [
+        { name:'originalXmlCest', value:item.cest ?? 'ABSENT', source:'XML/CEST', treatment:'EXCLUDED' as const },
+        { name:'assumedCest', value:effectiveItem.cest!, source:'CATALOG/PRODUCT_DESCRIPTION', treatment:'INCLUDED' as const },
+      ] : [])]})
     const result={...provenance({schemaVersion:1,...context.calculation}),...(context.calculation.additionalComponents?{additionalComponents:context.calculation.additionalComponents.map(c=>provenance({schemaVersion:1,...c}))}:{})} as CalculationMemory
     return result
   } catch { return pending('Há valores inválidos no XML para o cálculo de ST da entrada.') }

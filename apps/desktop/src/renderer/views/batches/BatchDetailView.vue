@@ -473,6 +473,9 @@ watch(() => route.params.id, () => {
                 <div class="value-calculated"><span>{{ documentaryTaxReview(item.calculation) ? 'Imposto devido nesta operação' : taxComponentLabel(itemComponent(item)) + ' calculado' }}</span><strong>{{ documentaryTaxReview(item.calculation) ? 'Não apurado' : money(isEligibleItem(item) ? item.calculation.result?.amount : undefined) }}</strong></div>
                 <div class="value-difference" :class="{ 'amount-divergent': amountComparison(document, item)?.status === 'DIFFERENT' }"><span>{{ itemComponent(item) === 'ICMS_ENTRY' ? 'Conferência com XML' : 'Diferença' }}</span><strong>{{ itemComponent(item) === 'ICMS_ENTRY' ? 'Não se aplica' : money(amountComparison(document, item)?.difference) }}</strong></div>
               </div>
+              <div v-if="hasSavedCalculation(item) && item.calculation.inputs.some(input => input.name === 'previousPurchasePendingReason')" class="item-additional-values">
+                <span class="badge badge-neutral">Pendência anterior</span>
+              </div>
               <div v-if="item.calculation.deferredAmount !== undefined || item.calculation.additionalComponents?.some(component => component.component === 'FCP_ST') || item.declaredFcpStAmount !== undefined" class="item-additional-values">
                 <span v-if="isEligibleItem(item) && item.calculation.deferredAmount !== undefined">ICMS diferido <b>{{ money(item.calculation.deferredAmount) }}</b></span>
                 <template v-if="item.calculation.additionalComponents?.some(component => component.component === 'FCP_ST') || item.declaredFcpStAmount !== undefined"><span>FCP-ST declarado <b>{{ money(item.declaredFcpStAmount) }}</b></span><span>FCP-ST calculado <b>{{ money(isEligibleItem(item) ? item.calculation.additionalComponents?.find(component => component.component === 'FCP_ST')?.result?.amount : undefined) }}</b></span></template>

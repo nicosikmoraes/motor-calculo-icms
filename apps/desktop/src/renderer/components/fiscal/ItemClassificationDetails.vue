@@ -17,13 +17,14 @@ const reasonText: Record<ItemClassificationReason, string> = {
   PROFILE_NOT_YET_VALID: 'O perfil vinculado começa a valer depois da emissão da nota.',
   PROFILE_EXPIRED: 'O perfil vinculado deixou de valer antes da emissão da nota.',
   PROFILE_ACTIVE: 'O produto está vinculado a um perfil vigente na data da nota.',
+  AUTOMATIC_PROFILE: 'O aplicativo identificou um tratamento fiscal pelo XML e pelas regras disponíveis.',
 }
 
 const actionText: Record<ItemClassificationReason, string | undefined> = {
   COMPANY_MISSING: 'Confira a empresa atribuída à nota.',
   ISSUER_CNPJ_MISSING: 'Confira o XML original do emitente.',
   PRODUCT_CODE_MISSING: 'Confira o código do item no XML original.',
-  PRODUCT_NOT_LINKED: 'Vincule o produto a um perfil fiscal.',
+  PRODUCT_NOT_LINKED: 'O vínculo cadastral é opcional para o cálculo automático da revenda.',
   PRODUCT_INACTIVE: 'Reative o produto ou revise seu vínculo.',
   PROFILE_NOT_FOUND: 'Revise o vínculo do produto no cadastro fiscal.',
   PROFILE_INACTIVE: 'Reative o perfil fiscal se ele voltar a ser utilizado.',
@@ -31,6 +32,7 @@ const actionText: Record<ItemClassificationReason, string | undefined> = {
   PROFILE_NOT_YET_VALID: 'Revise a vigência ou o vínculo do perfil fiscal.',
   PROFILE_EXPIRED: 'Revise a vigência ou o vínculo do perfil fiscal.',
   PROFILE_ACTIVE: undefined,
+  AUTOMATIC_PROFILE: undefined,
 }
 
 const reason = computed(() => props.item.classificationReason)

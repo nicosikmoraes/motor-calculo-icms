@@ -95,6 +95,8 @@ jobs:
           setup=$(ls release/*-Setup.exe | head -n 1)
           cp "$setup" release/ContabiliNico-Setup-x64.exe
           (cd release && sha256sum ContabiliNico-Setup-x64.exe > ContabiliNico-Setup-x64.exe.sha256)
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "ContabiliNico $TAG" --generate-notes --verify-tag
-          gh release upload "$TAG" release/* --repo "$GITHUB_REPOSITORY" --clobber
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --title "ContabiliNico $TAG" --generate-notes --verify-tag --latest
+          fi

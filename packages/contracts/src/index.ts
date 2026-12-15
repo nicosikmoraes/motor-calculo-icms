@@ -450,6 +450,7 @@ export enum ItemClassificationReasonCode {
   PROFILE_NOT_YET_VALID = 'PROFILE_NOT_YET_VALID',
   PROFILE_EXPIRED = 'PROFILE_EXPIRED',
   PROFILE_ACTIVE = 'PROFILE_ACTIVE',
+  AUTOMATIC_PROFILE = 'AUTOMATIC_PROFILE',
 }
 export type ItemClassificationReason = `${ItemClassificationReasonCode}`
 export enum FiscalRuleStatusCode {
