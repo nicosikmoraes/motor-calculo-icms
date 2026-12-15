@@ -28,10 +28,12 @@ describe('consulta da MVA publicada pela Resolução SEFA 1245/2025', () => {
     expect(selectParanaStMva({ ...perfume, ncm: '33051000' }).status).toBe('CLASSIFICATION_CONFLICT')
     expect(selectParanaStMva({ ...perfume, cest: '2103900' }).status).toBe('NO_MATCH')
   })
-  it('não retroage a tabela de abril de 2026 nem a aplica após a data conferida', () => {
+  it('aplica a tabela de abril de 2026 até o fim de 2027 dentro da cobertura do aplicativo', () => {
     expect(selectParanaStMva({ ...perfume, operationDate: '2026-03-31' }).status).toBe('OUTSIDE_COVERAGE')
     expect(selectParanaStMva({ ...perfume, operationDate: '2026-10-12' }).status).toBe('FOUND')
-    expect(selectParanaStMva({ ...perfume, operationDate: '2026-10-13' }).status).toBe('OUTSIDE_COVERAGE')
+    expect(selectParanaStMva({ ...perfume, operationDate: '2026-10-13' }).status).toBe('FOUND')
+    expect(selectParanaStMva({ ...perfume, operationDate: '2027-12-31' }).status).toBe('FOUND')
+    expect(selectParanaStMva({ ...perfume, operationDate: '2028-01-01' }).status).toBe('OUTSIDE_COVERAGE')
     expect(selectParanaStMva({ ...perfume, operationDate: '2026-02-30' }).status).toBe('INVALID_DATE')
   })
   it('preserva pendência quando duas linhas poderiam ser usadas', () => {

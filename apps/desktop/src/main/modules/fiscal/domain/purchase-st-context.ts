@@ -51,10 +51,9 @@ export function buildPurchaseStContext(nfe: NormalizedNfe, item: NormalizedNfeIt
   const ownRate = answers.stOwnOperationRate ?? tax?.rate ?? (simple && interstate ? '12' : undefined)
   const importFour = scope.supplier.state !== scope.buyer.state && ownRate !== undefined && compareDecimals(ownRate, '4') === 0
   const catalogMode = importFour && !simple ? 'CATALOG_IMPORT_4' : entrySt && interstate && !simple ? 'CATALOG_INTERSTATE' : 'CATALOG_ORIGINAL'
-  const date = nfe.issuedAt?.slice(0, 10)
   const cosmetics = Boolean(item.ncm && ['3303','3304','3305','3307'].some(prefix => item.ncm!.startsWith(prefix))
     && item.ncm !== '33051000' && !item.ncm.startsWith('330720'))
-  const rateSuggestion = date && date >= '2024-03-18' && date <= '2026-10-18' && candidates.length > 0
+  const rateSuggestion = candidates.length > 0
     ? cosmetics ? '23' : '19.5' : undefined
   const mode = specific ? 'SPECIFIC_RULE' : answers.stMvaMode ?? (answers.stMvaPercent !== undefined ? 'MANUAL_APPLIED'
     : scope.catalog.status === 'FOUND' ? catalogMode : 'MANUAL_APPLIED')
@@ -186,7 +185,7 @@ export function buildPurchaseStContext(nfe: NormalizedNfe, item: NormalizedNfeIt
       inputs: [...calculation.inputs.map(entry => entry.name === 'originalMvaPercent' ? { ...entry, source }
         : entry.name === 'mvaMode' && answers.stMvaMode === undefined ? { ...entry, source: 'DERIVED/MVA_MODE' } : entry),
         { name: 'mvaCatalogRow', value: JSON.stringify({ catalogId: catalog.id, version: catalog.version,
-          validFrom: catalog.validFrom, verifiedThrough: catalog.verifiedThrough, sourceUrl: catalog.sourceUrl,
+          validFrom: catalog.validFrom, verifiedThrough: catalog.verifiedThrough, supportedThrough: catalog.supportedThrough, sourceUrl: catalog.sourceUrl,
           sourceSha256: catalog.sourceSha256, ...row }), source, treatment: 'INCLUDED' }],
     }
   }

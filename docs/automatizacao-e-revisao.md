@@ -14,6 +14,8 @@ Para mercadorias da tabela da Resolução SEFA 1245/2025, com NCM/CEST e vigênc
 - Simples no recorte nacional admitido: MVA original; dedução pela base própria e alíquota interestadual, sem usar crédito do Simples.
 - Alíquota interna e FCP separados conforme categoria e data da regra embarcada. O FCP integra a carga do ajuste de MVA, sem ser contado duas vezes no ICMS.
 
+Os arts. 12 e 16 da Resolução SEFA 571/2019 têm as tabelas atualizadas desde 01/04/2026, sem termo final na Resolução SEFA 1245/2025. O catálogo do aplicativo cobre operações até 31/12/2027 com base na legislação publicada até a conferência de 15/12/2026. A data da conferência e o limite do aplicativo ficam registrados na memória. Alterações futuras da legislação devem entrar em nova versão do catálogo. [Resolução SEFA 1245/2025](https://www.legislacao.pr.gov.br/legislacao/listarAtosAno.do?action=exibirImpressao&codAto=381258) · [Lei PR 11.580/1996, arts. 14 e 14A](https://www.legislacao.pr.gov.br/legislacao/listarAtosAno.do?action=exibir&codAto=278020&codItemAto=1778618).
+
 O resultado automático de entrada é uma estimativa sob a premissa de revenda e base por MVA. A memória distingue dados do XML, catálogo, regras e premissas. Descrição legal, preço prevalente, responsabilidade e pagamentos anteriores precisam ser considerados antes de efetuar recolhimento. A existência de ST retida não gera nova cobrança automática.
 
 ## Validação com o arquivo fornecido

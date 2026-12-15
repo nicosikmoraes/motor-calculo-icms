@@ -5,7 +5,7 @@ import { purchaseStScope, buildPurchaseStContext } from './purchase-st-context'
 import { CONFIRMED_RESALE_ANSWERS, PURCHASE_DESTINATION_PENDING } from './purchase-destination-policy'
 import { classificationCandidates } from './product-classification-review'
 
-export const AUTOMATIC_CATALOG_VERSION = 'XML_CATALOG_4'
+export const AUTOMATIC_CATALOG_VERSION = 'XML_CATALOG_5'
 
 /** Estimativa da entrada: não atesta ausência de pagamento anterior ou condições comerciais não contidas no XML. */
 export function calculateAutomaticInterstateEntry(nfe: NormalizedNfe, item: NormalizedNfeItem, companyCnpj?: string, resaleConfirmed = false): CalculationMemory | undefined {
@@ -48,8 +48,6 @@ export function calculateAutomaticInterstateEntry(nfe: NormalizedNfe, item: Norm
     if (!['COVERED','EXCLUDED','UNLISTED'].includes(coverage.status)) return pending('reason' in coverage ? coverage.reason : 'Cobertura do FCP precisa de conferência.','PENDING_RULE')
     const fcp = coverage.status === 'COVERED'
     const cosmetics = Boolean(item.ncm && ['3303','3304','3305','3307'].some(prefix=>item.ncm!.startsWith(prefix)) && item.ncm !== '33051000' && !item.ncm.startsWith('330720'))
-    const date=nfe.issuedAt?.slice(0,10)
-    if (!date || date<'2024-03-18' || date>'2026-10-12') return pending('A alíquota interna desta data precisa de regra vigente conferida.','PENDING_RULE')
     const ownRate = simple ? '12' : tax.rate
     if (!ownRate || !['4','7','12'].some(rate=>compareDecimals(ownRate,rate)===0)) return pending('A alíquota própria interestadual não está disponível ou exige outra regra.')
     if (!simple && tax.amount === undefined) return pending('O ICMS próprio do XML é necessário para a dedução; não será substituído por zero.')

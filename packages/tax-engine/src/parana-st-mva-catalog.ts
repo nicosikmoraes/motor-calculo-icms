@@ -6,6 +6,7 @@ export interface ParanaStMvaRow {
 }
 export interface ParanaStMvaCatalog {
   id: string; version: number; validFrom: string; verifiedThrough: string
+  supportedThrough?: string
   legalBasis: string; sourceUrl: string; sourceSha256: string; rows: readonly ParanaStMvaRow[]
 }
 export const PARANA_ST_MVA_CATALOG: ParanaStMvaCatalog = data
@@ -15,7 +16,7 @@ export function paranaStMvaCandidates(operationDate?: string, ncm?: string,
   catalog: ParanaStMvaCatalog = PARANA_ST_MVA_CATALOG): readonly ParanaStMvaRow[] {
   if (!ncm || !/^\d{8}$/.test(ncm) || !operationDate || !/^\d{4}-\d{2}-\d{2}$/.test(operationDate)
     || !Number.isFinite(Date.parse(operationDate)) || new Date(operationDate).toISOString().slice(0, 10) !== operationDate
-    || operationDate < catalog.validFrom || operationDate > catalog.verifiedThrough) return []
+    || operationDate < catalog.validFrom || operationDate > (catalog.supportedThrough ?? catalog.verifiedThrough)) return []
   return catalog.rows.filter(row => row.ncmPrefixes.some(prefix => ncm.startsWith(prefix)))
 }
 
@@ -29,8 +30,9 @@ export function selectParanaStMva(input: { operationDate?: string | undefined; n
   const date = input.operationDate
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))
     || new Date(date).toISOString().slice(0, 10) !== date) return { status: 'INVALID_DATE', reason: 'Data da operação ausente ou inválida para consultar a MVA.' }
-  if (date < catalog.validFrom || date > catalog.verifiedThrough) return { status: 'OUTSIDE_COVERAGE',
-    reason: `Este catálogo foi conferido para operações de ${catalog.validFrom} a ${catalog.verifiedThrough}. Informe a MVA vigente para outra data.` }
+  const supportedThrough = catalog.supportedThrough ?? catalog.verifiedThrough
+  if (date < catalog.validFrom || date > supportedThrough) return { status: 'OUTSIDE_COVERAGE',
+    reason: `O aplicativo cobre este catálogo de MVA para operações de ${catalog.validFrom} a ${supportedThrough}. Para outra data, confira a MVA aplicável.` }
   if (!input.ncm || !/^\d{8}$/.test(input.ncm) || !input.cest || !/^\d{7}$/.test(input.cest)) return {
     status: 'MISSING_CLASSIFICATION', reason: 'A consulta da MVA exige NCM com oito dígitos e CEST com sete dígitos no XML.' }
   const cestRows = catalog.rows.filter(row => row.cest === input.cest)
