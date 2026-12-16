@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia'
 import { onMounted, ref } from 'vue'
 import { RouterView } from 'vue-router'
+import appIcon from '../../build/icon.svg'
 import AppSidebar from './components/layout/AppSidebar.vue'
 import { RendererErrorMessage } from './concerns/ipc/error-messages'
 import { useAuthStore } from './stores/auth'
@@ -33,6 +34,13 @@ onMounted(async () => {
 </script>
 
 <template>
+  <div class="window-titlebar" aria-hidden="true">
+    <div class="window-titlebar-drag">
+      <img :src="appIcon" alt="" width="22" height="22" draggable="false" />
+      <span>ContabiliNico</span>
+    </div>
+  </div>
+
   <div v-if="loadingError" class="fatal-state">
     <p class="eyebrow">Falha de inicialização</p>
     <h1>Não foi possível abrir o ContabiliNico.</h1>
@@ -51,9 +59,16 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.app-shell { display: grid; grid-template-columns: 224px minmax(0,1fr); min-height: 100vh; }
+.window-titlebar { position: sticky; top: 0; z-index: 100; height: var(--window-titlebar-height); overflow: hidden; background: #121e32; }
+.window-titlebar-drag {
+  display: flex; align-items: center; gap: 9px; height: 100%;
+  width: env(titlebar-area-width, 0px); margin-left: env(titlebar-area-x, 0px);
+  padding-inline: 10px; color: #eef3fb; font-size: 13px; font-weight: 600;
+  -webkit-app-region: drag; user-select: none;
+}
+.app-shell { display: grid; grid-template-columns: 224px minmax(0,1fr); min-height: var(--app-content-height); }
 .content { min-width: 0; width: 100%; max-width: 1450px; padding: 32px clamp(26px,3vw,52px) 48px; }
-.loading-state { display: grid; min-height: 100vh; place-items: center; color: #6a788d; }
+.loading-state { display: grid; min-height: var(--app-content-height); place-items: center; color: #6a788d; }
 .fatal-state { max-width: 680px; margin: 15vh auto; padding: 36px; }
 .fatal-state h1 { margin: 10px 0 16px; font-size: 36px; letter-spacing: -.04em; }
 @media (max-width: 900px) {
@@ -64,7 +79,10 @@ onMounted(async () => {
 
 <style>
 /* Reset e elementos compartilhados entre as telas. */
-:root { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+:root {
+  --window-titlebar-height: env(titlebar-area-height, 0px);
+  --app-content-height: calc(100vh - var(--window-titlebar-height));
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #1f2923;
   background: #f4f1e8;
   font-synthesis: none; }

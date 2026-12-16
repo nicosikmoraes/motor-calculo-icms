@@ -11,14 +11,21 @@ export function createWindowManager(runtimeDirectory: string, icon: string) {
       return
     }
 
+    const isWindows = process.platform === 'win32'
     const window = new BrowserWindow({
       icon, width: 1280, height: 800, minWidth: 960, minHeight: 640,
       show: true, backgroundColor: '#f4f1e8',
+      ...(isWindows ? {
+        titleBarStyle: 'hidden',
+        titleBarOverlay: { color: '#121e32', symbolColor: '#eef3fb', height: 38 },
+        autoHideMenuBar: true,
+      } : {}),
       webPreferences: {
         preload: join(runtimeDirectory, '../preload/index.cjs'),
         contextIsolation: true, nodeIntegration: false, sandbox: true,
       },
     })
+    if (isWindows) window.removeMenu()
     currentWindow = window
     window.on('closed', () => {
       if (currentWindow === window) currentWindow = undefined
