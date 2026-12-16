@@ -44,7 +44,7 @@ const toolsSelected = computed(() => ['/transferencia', '/backup', '/auditoria',
 </template>
 
 <style scoped>
-.sidebar { position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: 32px; padding: 28px 16px 20px; color: #e9eef7; background: #111c2e; }
+.sidebar { position: sticky; top: var(--window-titlebar-height); align-self: start; height: var(--app-content-height); overflow-y: auto; display: flex; flex-direction: column; gap: 32px; padding: 28px 16px 20px; color: #e9eef7; background: #111c2e; }
 .brand, .primary-navigation, .sidebar-footer { flex-shrink: 0; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 7px 23px; border-bottom: 1px solid #29364c; }
 .brand-mark { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 10px; background: #5675f0; color: white; }

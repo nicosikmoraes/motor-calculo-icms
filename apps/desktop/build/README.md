@@ -1,8 +1,7 @@
 # Ícone do ContabiliNico
 
-O ícone reaproveita o documento com visto de `AppIcon.vue` e o fundo azul
-`#5675f0` do cabeçalho. A fonte editável é `icon.svg`; não é uma imagem gerada
-por IA nem uma mudança da identidade visual existente.
+O ícone usa o monograma C em verde-menta sobre fundo azul-marinho.
+A fonte editável é `icon.svg`.
 
 - `icon.png`: 1024 × 1024, usado pela janela Electron no desenvolvimento e na aplicação empacotada.
 - `icon.ico`: tamanhos 16, 24, 32, 48, 64, 128 e 256, usado pelo executável Windows, instalador e desinstalador.

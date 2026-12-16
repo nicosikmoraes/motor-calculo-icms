@@ -60,7 +60,7 @@ async function createOrganization(): Promise<void> {
 
 <style scoped>
 .onboarding-card h1 { margin: 10px 0 16px; font: 700 42px/1.08 Georgia, serif; }
-.onboarding-shell { display: grid; min-height: 100vh; place-items: center; padding: 32px; background: #173d32; }
+.onboarding-shell { display: grid; min-height: var(--app-content-height); place-items: center; padding: 32px; background: #173d32; }
 .onboarding-card { width: min(620px, 100%); padding: 48px; }
 .onboarding-card .form-stack { margin-top: 30px; }
 .onboarding-shell { background: #111c2e; }

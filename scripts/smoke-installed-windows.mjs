@@ -49,12 +49,28 @@ try {
   let state
   for (let attempt = 0; attempt < 40; attempt++) {
     state = await evaluate('({ text: document.body?.innerText ?? "", bridge: typeof window.desktopApi, ready: document.readyState })')
-    if (state.text.includes('ContabiliNico')) break
+    if (state.text.includes('Restaurar') && state.bridge === 'object') break
     await delay(250)
   }
   assert.ok(state.text.includes('ContabiliNico'), JSON.stringify(state))
   assert.ok(state.text.includes('Restaurar'), JSON.stringify(state))
   assert.equal(state.bridge, 'object', 'Preload instalado indisponível')
+  const titlebar = await evaluate(`(async () => {
+    const overlay = navigator.windowControlsOverlay
+    const area = overlay?.getTitlebarAreaRect()
+    const bar = document.querySelector('.window-titlebar')
+    const drag = document.querySelector('.window-titlebar-drag')
+    const image = bar?.querySelector('img')
+    await image?.decode()
+    return {
+      visible: overlay?.visible,
+      hasRoomForControls: area?.width > 0 && area.width < innerWidth,
+      matchesOverlay: area?.height > 0 && bar?.offsetHeight === area.height,
+      draggable: drag && getComputedStyle(drag).getPropertyValue('-webkit-app-region') === 'drag',
+      hasIcon: !!image?.naturalWidth,
+    }
+  })()`)
+  assert.deepEqual(titlebar, { visible: true, hasRoomForControls: true, matchesOverlay: true, draggable: true, hasIcon: true })
   const ipc = await evaluate(`(async () => {
     const api = window.desktopApi
     const [version, workspace, batches, backup] = await Promise.all([
