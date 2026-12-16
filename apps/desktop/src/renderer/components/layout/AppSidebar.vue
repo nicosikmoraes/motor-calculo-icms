@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import appIcon from '../../../../build/icon.svg'
 import AppIcon from '../ui/AppIcon.vue'
 import { useAuthStore } from '../../stores/auth'
 
@@ -14,7 +15,7 @@ const toolsSelected = computed(() => ['/transferencia', '/backup', '/auditoria',
 <template>
   <aside class="sidebar">
     <div class="brand">
-      <div class="brand-mark" aria-hidden="true"><AppIcon name="document-check" /></div>
+      <img class="brand-mark" :src="appIcon" alt="" width="36" height="36" draggable="false" />
       <div>
         <h1>ContabiliNico</h1>
         <p>Auditoria fiscal local</p>
@@ -47,8 +48,7 @@ const toolsSelected = computed(() => ['/transferencia', '/backup', '/auditoria',
 .sidebar { position: sticky; top: var(--window-titlebar-height); align-self: start; height: var(--app-content-height); overflow-y: auto; display: flex; flex-direction: column; gap: 32px; padding: 28px 16px 20px; color: #e9eef7; background: #111c2e; }
 .brand, .primary-navigation, .sidebar-footer { flex-shrink: 0; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 7px 23px; border-bottom: 1px solid #29364c; }
-.brand-mark { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 10px; background: #5675f0; color: white; }
-.brand-mark .app-icon { width: 24px; height: 24px; }
+.brand-mark { display: block; flex: none; }
 .brand h1 { margin: 0; font-size: 18px; font-weight: 750; line-height: 1.2; letter-spacing: -.04em; }
 .brand p { margin: 5px 0 0; color: #9aa9c2; font-size: 11px; }
 .nav-label { margin: 0 11px 12px; font-size: 10px; text-transform: uppercase; letter-spacing: .1em; color: #9aa9c2; }
