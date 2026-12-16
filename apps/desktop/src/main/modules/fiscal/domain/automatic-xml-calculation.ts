@@ -7,6 +7,7 @@ import { calculateDeclaredTreatment } from './automatic-declared-treatment'
 import { buildPurchaseStContext, purchaseStScope } from './purchase-st-context'
 import { documentaryTaxReview } from '@motor/contracts'
 import { canReviewPurchaseItem, CONFIRMED_RESALE_ANSWERS, PURCHASE_DESTINATION_PENDING } from './purchase-destination-policy'
+import { normalizedProductDescription } from './product-classification-review'
 
 export const AUTOMATIC_XML_VERSION = 'XML_ARITHMETIC_7'
 export { AUTOMATIC_CATALOG_VERSION }
@@ -16,7 +17,7 @@ export function isAutomaticXmlCalculation(memory: { inputs: readonly { name: str
 }
 export function isAutomaticCalculation(memory: { inputs: readonly { name: string; value?: string }[] }): boolean {
   return isAutomaticXmlCalculation(memory) || memory.inputs.some(input => input.name === 'automaticCatalogCalculation'
-    && (input.value === AUTOMATIC_CATALOG_VERSION || ['XML_CATALOG_4', 'XML_CATALOG_3', 'XML_CATALOG_2', 'XML_CATALOG_1'].includes(input.value ?? '')))
+    && (input.value === AUTOMATIC_CATALOG_VERSION || ['XML_CATALOG_6', 'XML_CATALOG_5', 'XML_CATALOG_4', 'XML_CATALOG_3', 'XML_CATALOG_2', 'XML_CATALOG_1'].includes(input.value ?? '')))
 }
 
 /** Resultados automáticos anteriores à triagem ficam no histórico até confirmar a destinação. */
@@ -29,6 +30,7 @@ export function holdUnconfirmedPurchaseResult(nfe: NormalizedNfe, item: Normaliz
 }
 
 export function automaticCalculationDescription(memory: { inputs: readonly { name: string; value?: string }[] }): string {
+  if (memory.inputs.some(input => input.name === 'calculationPurpose' && input.value === 'INTERSTATE_ENTRY_ST_EXCLUSION')) return 'Sem ICMS-ST no segmento, conforme Decreto PR 12.828/2026. Confira o ICMS próprio separadamente.'
   if (memory.inputs.some(input => input.name === 'calculationPurpose' && input.value === 'INTERSTATE_ENTRY_ST_ESTIMATE')) return 'ICMS-ST de entrada calculado com XML, MVA e alíquotas da regra do Paraná. Estimativa para revenda por MVA; conferir descrição legal, preço prevalente e retenção/pagamentos anteriores antes de recolher.'
   const treatment = memory.inputs.find(input => input.name === 'xmlTreatment')?.value
   if (treatment === 'PREVIOUS_ST') return 'ST anterior identificada no XML. Os valores declarados estão preservados; o imposto devido nesta operação permanece sem apuração.'
@@ -46,6 +48,16 @@ export function calculateAutomaticItem(nfe: NormalizedNfe, item: NormalizedNfeIt
   const exclusion = companyCnpj ? paranaInterstateEntryExclusionReason(nfe,item.cfop,companyCnpj) : undefined
   if (exclusion) return { ...pendingCalculation('UNSUPPORTED',exclusion,[{name:'automaticXmlCalculation',value:AUTOMATIC_XML_VERSION,source:'USER_POLICY/INTERSTATE_PURCHASES_PR',treatment:'EXCLUDED'}]), component:'ICMS_ST' }
   const entry = calculateAutomaticInterstateEntry(nfe, item, companyCnpj, resaleConfirmed)
+  const description = normalizedProductDescription(item.description)
+  const displayTray = item.cfop === '6910' && item.ncm === '39239090' && /^BANDEJA\b/.test(description)
+  const towel = item.cfop === '6101' && item.ncm === '63026000' && !item.cest && /^TOALHA\b/.test(description)
+  if (resaleConfirmed && entry?.status === 'PENDING_RULE' && (displayTray || towel) && item.declaredIcms?.cst === '00') {
+    const own = calculateAutomaticXmlItem(nfe, item)
+    if (own?.status === 'CALCULATED' && own.result?.component === 'ICMS') return {
+      ...own, reason: 'Conferência do ICMS próprio declarado no XML.',
+      inputs: [...own.inputs, { name: 'calculationPurpose', value: 'XML_OWN_ICMS_REVIEW', source: 'XML/ICMS00', treatment: 'INCLUDED' }],
+    }
+  }
   if (entry) return entry
   const xml = (): CalculationMemory | undefined => {
     const memory = calculateAutomaticXmlItem(nfe, item)

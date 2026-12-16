@@ -7,13 +7,20 @@ export interface ParanaStMvaRow {
 export interface ParanaStMvaCatalog {
   id: string; version: number; validFrom: string; verifiedThrough: string
   supportedThrough?: string
-  legalBasis: string; sourceUrl: string; sourceSha256: string; rows: readonly ParanaStMvaRow[]
+  legalBasis: string; sourceUrl: string; sourceSha256?: string; rows: readonly ParanaStMvaRow[]
 }
 export const PARANA_ST_MVA_CATALOG: ParanaStMvaCatalog = data
+const SCISSORS_CATALOG: ParanaStMvaCatalog = {
+  id: 'pr-st-mva-571-2019-scissors', version: 1, validFrom: '2026-04-01', verifiedThrough: '2026-12-15', supportedThrough: '2027-12-31',
+  legalBasis: 'Resolução SEFA/PR 571/2019, art. 13, item 18; RICMS/PR, Anexo IX, arts. 13 e 99',
+  sourceUrl: 'https://www.sefanet.pr.gov.br/dados/SEFADOCUMENTOS/101201900571.pdf#page=119',
+  rows: [{ id: 'pr-571-art-13-item-18', article: 13, item: '18', segment: 'TOOLS', cest: '0801800',
+    ncmPrefixes: ['8213'], description: 'Tesouras e suas lâminas', originalMvaPercent: '68' }],
+}
 
 /** Candidatas para revisão humana; não substituem o CEST declarado nem comprovam incidência. */
 export function paranaStMvaCandidates(operationDate?: string, ncm?: string,
-  catalog: ParanaStMvaCatalog = PARANA_ST_MVA_CATALOG): readonly ParanaStMvaRow[] {
+  catalog: ParanaStMvaCatalog = ncm?.startsWith('8213') ? SCISSORS_CATALOG : PARANA_ST_MVA_CATALOG): readonly ParanaStMvaRow[] {
   if (!ncm || !/^\d{8}$/.test(ncm) || !operationDate || !/^\d{4}-\d{2}-\d{2}$/.test(operationDate)
     || !Number.isFinite(Date.parse(operationDate)) || new Date(operationDate).toISOString().slice(0, 10) !== operationDate
     || operationDate < catalog.validFrom || operationDate > (catalog.supportedThrough ?? catalog.verifiedThrough)) return []
@@ -26,7 +33,7 @@ export type ParanaStMvaSelection =
 
 /** Consulta a MVA; a incidência e a descrição legal do produto exigem confirmação. */
 export function selectParanaStMva(input: { operationDate?: string | undefined; ncm?: string | undefined; cest?: string | undefined },
-  catalog: ParanaStMvaCatalog = PARANA_ST_MVA_CATALOG): ParanaStMvaSelection {
+  catalog: ParanaStMvaCatalog = input.cest === '0801800' ? SCISSORS_CATALOG : PARANA_ST_MVA_CATALOG): ParanaStMvaSelection {
   const date = input.operationDate
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))
     || new Date(date).toISOString().slice(0, 10) !== date) return { status: 'INVALID_DATE', reason: 'Data da operação ausente ou inválida para consultar a MVA.' }

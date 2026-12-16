@@ -154,6 +154,34 @@ describe('classificação da nota para revenda', () => {
     expect(applyAutomaticXmlCalculations(db, purchase.batchId)).toBe(0)
   })
 
+  it('salva e exporta a estimativa de uma remessa confirmada para revenda', () => {
+    const purchase = laterNote({ environmentCode: '1', items: [{ ...product, cfop: '6910' }] })
+    saveDocumentPurchaseDecision(db, { ...purchase, requestId: 'remessa-para-revenda', decision: 'RESALE' })
+    const detail = queryBatchDetail(db, purchase.batchId)
+    expect(detail.documents[0]?.items[0]?.calculation.status).toBe('CALCULATED')
+    expect(detail.consolidation?.counts).toMatchObject({ calculated: 1, pending: 0 })
+    const report = buildReportData(detail, { appVersion: 'test', generatedAt: timestamp })
+    const sheet = createExcelWorkbook(report).getWorksheet('Produtos')
+    expect(sheet?.getColumn(7).values).toContainEqual(expect.stringContaining('CFOP 6.910 estimado como revenda'))
+    expect(sheet?.getColumn(7).values).toContain('Inclui estimativas')
+    expect(buildEntryAssessment(report).st).toEqual([])
+  })
+
+  it('totaliza a estimativa da fita e exporta sua premissa sem criar uma apuração confirmada', () => {
+    const issuer = { ...nfe.issuer, state: 'SP', taxRegimeCode: '1' }
+    const tape = { ...product, cfop: '6106', ncm: '39269090', description: 'Fita de vedação de PVC',
+      productAmount: '39.14', declaredIcms: { group: 'ICMSSN102', csosn: '102', originCode: '1' } }
+    const { cest: _unused, ...withoutCest } = tape
+    const purchase = laterNote({ environmentCode: '1', issuer, items: [withoutCest] })
+    saveDocumentPurchaseDecision(db, { ...purchase, requestId: 'fita-importada', decision: 'RESALE' })
+    const detail = queryBatchDetail(db, purchase.batchId)
+    expect(detail.consolidation?.evidence[0]).toMatchObject({ component: 'ICMS_ST', status: 'CALCULATED', calculatedIcms: '11.95' })
+    const report = buildReportData(detail, { appVersion: 'test', generatedAt: timestamp })
+    expect(createExcelWorkbook(report).getWorksheet('Produtos')?.getColumn(7).values)
+      .toContainEqual(expect.stringContaining('alíquota interestadual de 4%'))
+    expect(buildEntryAssessment(report).st).toEqual([])
+  })
+
   it('pede destinação antes de totalizar um cálculo automático anterior de consumidor final', () => {
     const uncertain = laterNote({ environmentCode: '1', finalConsumerIndicator: '1', items: [product] })
     const old = saveXml(uncertain)

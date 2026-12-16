@@ -35,6 +35,56 @@ describe('ST automática de compras interestaduais para PR',()=>{
   const result = calculate({ ...note, issuedAt: '2028-01-01T12:00:00-03:00' })
   expect(result).toMatchObject({ status: 'PENDING_RULE', reason: expect.stringContaining('2027-12-31') })
  })
+ it('estima remessa em revenda após a confirmação e preserva o CFOP do XML', () => {
+  const remittance = { ...product, cfop: '6910' }
+  expect(calculate(note, remittance)?.status).toBe('PENDING_RULE')
+  const estimate = calculateAutomaticInterstateEntry(note, remittance, note.recipient?.taxId, true)
+  expect(estimate?.status).toBe('CALCULATED')
+  expect(estimate?.result).toEqual(calculate()?.result)
+  expect(estimate?.inputs).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'estimateOperation', value: expect.stringContaining('6.910') })]))
+  expect(remittance.cfop).toBe('6910')
+ })
+ it('usa a classificação estimada do xampu para calcular a MVA sem FCP-ST', () => {
+  const shampoo = { ...product, ncm: '33059000', cest: '2805600', description: 'Shampoo manutenção' }
+  const estimate = calculateAutomaticInterstateEntry(note, shampoo, note.recipient?.taxId, true)
+  expect(estimate?.status).toBe('CALCULATED')
+  expect(estimate?.additionalComponents).toBeUndefined()
+  expect(estimate?.inputs).toEqual(expect.arrayContaining([
+    expect.objectContaining({ name: 'originalXmlNcm', value: '33059000' }),
+    expect.objectContaining({ name: 'assumedNcm', value: '33051000' }),
+    expect.objectContaining({ name: 'assumedCest', value: '2001700' }),
+  ]))
+ })
+ it('distingue a revogação da ST de uma estimativa por MVA', () => {
+  const television = { ...product, ncm: '85287200', cest: '2107000', description: 'Televisor' }
+  expect(calculate({ ...note, issuedAt: '2026-02-28T12:00:00-03:00' }, television)?.status).toBe('PENDING_RULE')
+  expect(calculate(note, television)).toMatchObject({
+    status: 'CALCULATED', rule: { id: 'PR_ST_ELECTRONICS_REVOKED' }, result: { component: 'ICMS_ST', amount: '0.00' },
+  })
+ })
+ it('estima a fita importada do Simples somente após confirmar revenda', () => {
+  const purchase = { ...note, issuer: { ...note.issuer, taxRegimeCode: '1' }, finalConsumerIndicator: '1' }
+  const tape = { ...product, cfop: '6106', ncm: '39269090', cest: undefined, description: 'Fita de vedação de PVC flexível',
+    productAmount: '39.14', declaredIcms: { group: 'ICMSSN102', csosn: '102', originCode: '1' } }
+  expect(calculateAutomaticItem(purchase, tape, purchase.recipient?.taxId)?.status).toBe('PENDING_DATA')
+  const result = calculateAutomaticItem(purchase, tape, purchase.recipient?.taxId, true)
+  expect(result?.result).toMatchObject({ component: 'ICMS_ST', amount: '11.95' })
+  expect(result?.inputs).toContainEqual(expect.objectContaining({ name: 'estimatePremise', value: expect.stringContaining('4%') }))
+ })
+ it('estima equalização de lençol importado sem lançar ICMS-ST', () => {
+  const sheet = { ...product, ncm: '63023200', cest: undefined, description: 'Lençol com elástico', productAmount: '1028.47',
+    declaredIcms: { ...product.declaredIcms, originCode: '1', baseAmount: '1028.47', rate: '4', amount: '41.14' } }
+  const result = calculateAutomaticItem(note, sheet, note.recipient?.taxId, true)
+  expect(result?.result).toMatchObject({ component: 'ICMS_ENTRY', amount: '82.28' })
+  expect(result?.inputs).toContainEqual(expect.objectContaining({ name: 'calculationPurpose', value: 'INTERSTATE_ENTRY_RATE_ESTIMATE' }))
+ })
+ it('confere ICMS próprio da bandeja sem usar CEST de maquiagem', () => {
+  const tray = { ...product, cfop: '6910', ncm: '39239090', cest: '2001500', description: 'Bandeja expositora', productAmount: '6.80',
+    declaredIcms: { ...product.declaredIcms, baseAmount: '6.80', amount: '0.82' } }
+  const result = calculateAutomaticItem(note, tray, note.recipient?.taxId, true)
+  expect(result?.result).toMatchObject({ component: 'ICMS', amount: '0.82' })
+  expect(result?.inputs).toContainEqual(expect.objectContaining({ name: 'calculationPurpose', value: 'XML_OWN_ICMS_REVIEW' }))
+ })
  it('reconhece a entrada CFOP 2 emitida pela compradora sem converter o CFOP do fornecedor',()=>{
   const ownNote={...note,operationDirection:'0',issuer:{...note.recipient!,taxRegimeCode:'3'},recipient:{...note.issuer}}
   const result=calculateAutomaticInterstateEntry(ownNote,{...product,cfop:'2102'},ownNote.issuer.taxId)

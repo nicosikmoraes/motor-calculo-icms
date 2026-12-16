@@ -17,7 +17,7 @@ describe('antecipação de entrada separada do ICMS próprio', () => {
   ])('mantém pendente uma premissa ausente ou inválida: %j', patch => {
     expect(calculateParanaEntryRateDifference({ ...input, ...patch }).status).toBe('PENDING_DATA')
   })
-  it.each([{ issuerState: 'PR' }, { recipientState: 'SP' }, { interstateRate: '12' }, { supplierRegime: '1' }, { merchandiseOrigin: '0' }, { operationDate: '2026-10-19' }])('não aplica o recorte em outra hipótese: %j', patch => {
+  it.each([{ issuerState: 'PR' }, { recipientState: 'SP' }, { interstateRate: '12' }, { supplierRegime: '1' }, { merchandiseOrigin: '0' }, { operationDate: '2028-01-01' }])('não aplica o recorte em outra hipótese: %j', patch => {
     expect(calculateParanaEntryRateDifference({ ...input, ...patch }).status).toBe('UNSUPPORTED')
   })
   it('preserva base e carga zeradas permitidas', () => {
