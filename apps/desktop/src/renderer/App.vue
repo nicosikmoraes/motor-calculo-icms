@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { RouterView } from 'vue-router'
 import appIcon from '../../build/icon.svg'
 import AppSidebar from './components/layout/AppSidebar.vue'
+import WorkspaceHeader from './components/layout/WorkspaceHeader.vue'
 import { RendererErrorMessage } from './concerns/ipc/error-messages'
 import { useAuthStore } from './stores/auth'
 import { useWorkspaceStore } from './stores/workspace'
@@ -14,6 +15,8 @@ const workspaceStore = useWorkspaceStore()
 const { workspace, workspaceReady } = storeToRefs(workspaceStore)
 const version = ref('')
 const loadingError = ref('')
+const reducedMotion = ref(localStorage.getItem('contabilinico:reduce-motion') === 'true')
+watch(reducedMotion, (value) => localStorage.setItem('contabilinico:reduce-motion', String(value)))
 
 async function loadWorkspace(): Promise<void> {
   loadingError.value = ''
@@ -49,12 +52,17 @@ onMounted(async () => {
   </div>
   <div v-else-if="!workspaceReady" class="loading-state">Abrindo ContabiliNico…</div>
   <OnboardingView v-else-if="!workspace.organization" />
-  <div v-else class="app-shell">
-    <AppSidebar :version="version" />
+  <div v-else class="app-shell" :class="{ 'motion-reduced': reducedMotion }">
+    <AppSidebar v-model:reduced-motion="reducedMotion" :version="version" />
 
-    <main class="content">
-      <RouterView />
-    </main>
+    <div class="workspace">
+      <WorkspaceHeader />
+      <main class="content">
+        <RouterView v-slot="{ Component, route }">
+          <div :key="route.path" class="workspace-view"><component :is="Component" /></div>
+        </RouterView>
+      </main>
+    </div>
   </div>
 </template>
 
@@ -66,14 +74,30 @@ onMounted(async () => {
   padding-inline: 10px; color: #eef3fb; font-size: 13px; font-weight: 600;
   -webkit-app-region: drag; user-select: none;
 }
-.app-shell { display: grid; grid-template-columns: 224px minmax(0,1fr); min-height: var(--app-content-height); }
-.content { min-width: 0; width: 100%; max-width: 1450px; padding: 32px clamp(26px,3vw,52px) 48px; }
+.app-shell {
+  --workspace-header-height: 76px;
+  --workspace-gutter: clamp(22px, 3vw, 43px);
+  --workspace-photo: url('./assets/pavilion-navigation.webp');
+  display: grid;
+  grid-template-columns: 198px minmax(0, 1fr);
+  min-height: var(--app-content-height);
+  background: linear-gradient(90deg, #101e36ab, #152b52a6 20%, #203c7180 43%, #2b559a91 68%, #172b53dc),
+    var(--workspace-photo) center top / 100% auto no-repeat #142746;
+}
+.workspace { display: flex; flex-direction: column; min-width: 0; }
+.content { flex: 1; min-width: 0; width: 100%; padding: 22px var(--workspace-gutter) 38px; background: #f5f7fb; }
+.workspace-view { max-width: 1450px; margin: 0 auto; animation: workspace-arrival .34s cubic-bezier(.22, .75, .2, 1) both; }
+@keyframes workspace-arrival { from { opacity: .25; transform: translateY(7px); } }
+.motion-reduced :deep(*) { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+@media (prefers-reduced-motion: reduce) {
+  .app-shell :deep(*) { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
 .loading-state { display: grid; min-height: var(--app-content-height); place-items: center; color: #6a788d; }
 .fatal-state { max-width: 680px; margin: 15vh auto; padding: 36px; }
 .fatal-state h1 { margin: 10px 0 16px; font-size: 36px; letter-spacing: -.04em; }
 @media (max-width: 900px) {
   .app-shell { grid-template-columns: minmax(0,1fr); }
-  .content { padding: 28px 22px 45px; }
+  .content { padding: 22px 18px 38px; }
 }
 </style>
 
@@ -140,7 +164,7 @@ th { background: #f6f8fc; color: #627187; }
 th, td { border-bottom-color: #e8edf4; }
 .empty-state { color: #748198; background: #f7f9fc; }
 .page-header > .button { flex: none; min-width: 132px; white-space: nowrap; }
-.content > section, .content > section > *, .card { min-width: 0; }
+.workspace-view > section, .workspace-view > section > *, .card { min-width: 0; }
 .card, .empty-state, .form-error, .form-success { overflow-wrap: anywhere; }
 
 /* Controles sem setas; os rótulos e estados mantêm a identificação da ação. */

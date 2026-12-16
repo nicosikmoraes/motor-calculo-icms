@@ -12,6 +12,7 @@ import BatchConsolidationSummary from '../../components/batches/BatchConsolidati
 import ItemFiscalQuestions from '../../components/fiscal/ItemFiscalQuestions.vue'
 import DocumentPurchaseReview from '../../components/fiscal/DocumentPurchaseReview.vue'
 import { useWorkspaceStore } from '../../stores/workspace'
+import { itemEstimatePremise } from '../../concerns/batches/item-estimates'
 
 const route = useRoute()
 const workspaceStore = useWorkspaceStore()
@@ -28,10 +29,12 @@ const selectedRunId = ref('')
 const profilesByCompany = ref<Record<string, readonly FiscalProfileSummary[]>>({})
 const selectedProfiles = ref<Record<string, string>>({})
 type DetailPanel = 'overview' | 'documents' | 'pending' | 'files'
-const activePanel = ref<DetailPanel>('documents')
+const activePanel = ref<DetailPanel>('overview')
 const search = ref('')
 const documentFilter = ref('eligibleCfop')
 const focusedItem = ref('')
+const quickSearch = ref('')
+const quickSelection = ref('')
 const openDocuments = ref(new Set<string>())
 const fiscalIndex = ref(0)
 const reviewItems = computed(() => detail.value?.documents.flatMap(document => document.items
@@ -91,6 +94,14 @@ const pendingItems = computed(() => detail.value?.documents.flatMap((document) =
     .filter((item) => item.classification !== 'CLASSIFICADO')
     .map((item) => ({ document, item })),
 ) ?? [])
+const quickItems = computed(() => detail.value?.documents.flatMap(document => document.items
+  .filter(isEligibleItem).map(item => ({ document, item, key: itemKey(document, item), premise: itemEstimatePremise(item.calculation) }))) ?? [])
+const quickResults = computed(() => {
+  const query = quickSearch.value.trim().toLocaleLowerCase('pt-BR')
+  return quickItems.value.filter(({ document, item }) => `${document.number} ${item.description ?? ''} ${item.itemNumber}`.toLocaleLowerCase('pt-BR').includes(query))
+})
+const quickItem = computed(() => quickResults.value.find(entry => entry.key === quickSelection.value)
+  ?? quickResults.value.find(entry => entry.premise) ?? quickResults.value[0])
 
 function itemKey(document: FiscalDocumentSummary, item: FiscalItemSummary): string {
   return `${document.id}:${item.itemNumber}`
@@ -447,6 +458,31 @@ watch(() => route.params.id, () => {
           <button v-if="documentsNeedingDecision.length || reviewItems.length" class="button secondary" @click="activePanel = 'pending'">Conferir e calcular</button>
           <button v-else class="button secondary" @click="showDocuments()">Ver notas e itens</button>
         </article>
+        <div v-if="quickItems.length" class="pavilion-review">
+          <section class="card pavilion-item-list" aria-labelledby="pavilion-items-title">
+            <header>
+              <h3 id="pavilion-items-title">Itens do lote</h3>
+              <input v-model="quickSearch" type="search" aria-label="Buscar item ou nota" placeholder="Buscar item ou nota" />
+            </header>
+            <div class="pavilion-item-scroll">
+              <button v-for="entry in quickResults" :key="entry.key" type="button" :aria-pressed="entry.key === quickItem?.key" @click="quickSelection = entry.key">
+                <span><strong>{{ entry.item.description || 'Produto sem descrição' }}</strong><small>NF-e {{ entry.document.number }} · item {{ entry.item.itemNumber }}</small></span>
+                <b v-if="hasSavedCalculation(entry.item)">{{ money(entry.item.calculation.result?.amount) }}</b>
+              </button>
+              <p v-if="!quickResults.length">Nenhum item corresponde à busca.</p>
+            </div>
+          </section>
+          <section v-if="quickItem" class="card pavilion-memory" aria-labelledby="pavilion-memory-title">
+            <h3 id="pavilion-memory-title">Memória de cálculo</h3>
+            <div class="pavilion-memory-content" aria-live="polite">
+              <span class="badge" :class="quickItem.premise ? 'badge-amber' : 'badge-blue'">{{ calculationLabel(quickItem.item) }}</span>
+              <strong v-if="hasSavedCalculation(quickItem.item)" class="pavilion-memory-value">{{ money(quickItem.item.calculation.result?.amount) }}</strong>
+              <p v-if="quickItem.premise">{{ quickItem.premise }}</p>
+              <CalculationMemoryDetails :key="quickItem.key" :calculation="quickItem.item.calculation" />
+              <button class="button secondary" type="button" @click="showItem(quickItem.document, quickItem.item)">Abrir item na nota</button>
+            </div>
+          </section>
+        </div>
         <div v-if="detail.consolidation" class="consolidation-area"><BatchConsolidationSummary :summary="detail.consolidation" /></div>
         <section class="card reassessment-panel" aria-labelledby="reassessment-title">
           <div class="section-heading"><div><span class="section-kicker">Registro de avaliações</span><h3 id="reassessment-title">Histórico das regras</h3><p>Compare o enquadramento da importação com as reavaliações salvas.</p></div><span class="badge badge-neutral">{{ detail.ruleAssessmentRuns.length }} reavaliações</span></div>
@@ -544,7 +580,26 @@ watch(() => route.params.id, () => {
 .breadcrumb { display: flex; align-items: center; gap: 10px; margin-bottom: 26px; color: #8290a5; font-size: 12px; }
 .breadcrumb a { color: #526788; text-decoration: none; }
 .breadcrumb a:hover { color: #455fdb; }
-.batch-header { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin-bottom: 26px; }
+.batch-header { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin-bottom: 22px; padding: 22px; border-radius: 13px; background: linear-gradient(90deg, #111c2ef5, #111c2eda 54%, #111c2e84), url('../../assets/pavilion-study.webp') center 56% / cover #111c2e; }
+.batch-header .eyebrow, .batch-header .header-title h2, .batch-header .header-title p, .batch-header .header-actions small { color: #f2f6ff; }
+.pavilion-review { display: grid; grid-template-columns: minmax(235px, .82fr) minmax(0, 1.35fr); gap: 14px; align-items: start; }
+.pavilion-item-list, .pavilion-memory { overflow: hidden; }
+.pavilion-item-list header, .pavilion-memory h3 { padding: 13px 15px; }
+.pavilion-item-list h3, .pavilion-memory h3 { margin: 0 0 6px; font-size: 15px; }
+.pavilion-item-list input { min-height: 35px; padding-block: 5px; }
+.pavilion-item-scroll { max-height: 320px; overflow-y: auto; }
+.pavilion-item-scroll button { display: flex; justify-content: space-between; align-items: start; gap: 12px; width: 100%; padding: 11px 13px; border: 0; border-top: 1px solid #e8edf4; color: #243759; background: #fff; text-align: left; cursor: pointer; }
+.pavilion-item-scroll button[aria-pressed=true] { box-shadow: inset 3px 0 #455fdb; background: #edf2ff; }
+.pavilion-item-scroll button span { min-width: 0; overflow-wrap: anywhere; }
+.pavilion-item-scroll button strong { display: block; font-size: 13px; }
+.pavilion-item-scroll button small { display: block; margin-top: 4px; color: #586b87; font-size: 11px; }
+.pavilion-item-scroll button b { flex: none; font-size: 12px; }
+.pavilion-item-scroll p { margin: 0; padding: 12px; color: #586b87; font-size: 13px; }
+.pavilion-memory h3 { margin: 0; border-bottom: 1px solid #e8edf4; }
+.pavilion-memory-content { display: grid; justify-items: start; gap: 9px; padding: 14px 15px; }
+.pavilion-memory-value { color: #243759; font-size: 25px; font-variant-numeric: tabular-nums; }
+.pavilion-memory-content p { margin: 0; color: #405573; font-size: 13px; }
+@media (max-width: 850px) { .pavilion-review { grid-template-columns: minmax(0, 1fr); } }
 .header-title { min-width: 0; }
 .header-tags { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
 .batch-header h2 { margin: 13px 0 9px; font-size: clamp(24px, 2.5vw, 34px); color: #15243d; font-weight: 750; letter-spacing: -.035em; overflow-wrap: anywhere; }

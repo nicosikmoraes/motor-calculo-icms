@@ -1,5 +1,15 @@
 # Imagens do aplicativo
 
+## Pavilhão
+
+`pavilion.webp`, `pavilion-navigation.webp` e `pavilion-study.webp` são as imagens locais do protótipo aprovado. Elas representam a chegada, os cobogós e a sala de conferência. `pavilion-brand.svg` usa o mesmo monograma do executável sobre fundo transparente.
+
+## Primeiro acesso
+
+`onboarding-hall.webp` é a fotografia de um hall de resort criada com a ferramenta integrada de geração de imagens da OpenAI. A imagem é empacotada com o aplicativo.
+
+> Photorealistic architectural photograph for a desktop app welcome screen: first-person viewpoint standing just inside a refined contemporary Brazilian coastal resort lobby, arriving to check in. Wide landscape 16:10, interior eye-level. Show a beautifully crafted, curved warm oak reception desk with a stone front in the right-center, tall ceiling with timber fins, cream travertine floor, a small lounge sofa and lush garden visible through a large opening on the far right. Late afternoon natural light, subdued green foliage, palette of muted sand, oak and deep teal shadows, rich authentic material textures, sophisticated and calm. The left third remains darker and visually quiet for a form overlay; doorway and sightline lead from left foreground toward reception and bright garden on the right. Strong editorial composition but realistic architecture, no people, no typography, no signs, no logo, no UI. Produce only the background photograph.
+
 ## Banner do histórico de lotes
 
 `batch-history-banner.png` foi gerado com a ferramenta integrada de imagens da OpenAI para a linha do tempo aprovada. Mostra pastas organizadas e um documento sendo arquivado, com área escura à esquerda para o título da tela. A imagem é empacotada localmente e não depende de acesso à rede.

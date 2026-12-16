@@ -2,9 +2,9 @@
 import { storeToRefs } from 'pinia'
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import type { DashboardBatchSummary, DashboardCounts } from '@motor/contracts'
+import type { BatchDetail, DashboardBatchSummary, DashboardCounts } from '@motor/contracts'
 import AppIcon from '../../components/ui/AppIcon.vue'
-import bannerUrl from '../../assets/office-team-banner.webp'
+import PavilionWelcome from './PavilionWelcome.vue'
 import { RendererErrorMessage } from '../../concerns/ipc/error-messages'
 import { useBatchesStore } from '../../stores/batches'
 import { useWorkspaceStore } from '../../stores/workspace'
@@ -20,6 +20,8 @@ const chartMode = ref<'company' | 'date'>('company')
 const loading = ref(true)
 const error = ref('')
 const loadedAt = ref('')
+const latestDetail = ref<BatchDetail>()
+const latestBatch = computed(() => batches.value[0])
 
 function emptyCounts(): DashboardCounts {
   return { receivedNotes: 0, calculatedNotes: 0, pendingNotes: 0, excludedNotes: 0, blockedNotes: 0, reviewNotes: 0, pendingItems: 0, divergentItems: 0 }
@@ -107,6 +109,12 @@ async function load(): Promise<void> {
   loading.value = true; error.value = ''
   try {
     await Promise.all([batchesStore.refreshBatches(), workspaceStore.refreshWorkspace()])
+    const batchId = latestBatch.value?.id
+    if (batchId) {
+      latestDetail.value = await window.desktopApi.getBatchDetail(batchId).catch(() => undefined)
+    } else {
+      latestDetail.value = undefined
+    }
     loadedAt.value = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' }).format(new Date())
     if (selectedCompany.value && !workspace.value.companies.some(company => company.id === selectedCompany.value)) selectedCompany.value = ''
   } catch (cause) { error.value = cause instanceof Error ? cause.message : RendererErrorMessage.DASHBOARD_LOAD }
@@ -117,8 +125,8 @@ onMounted(load)
 
 <template>
   <section class="dashboard" :aria-busy="loading">
-    <header class="dashboard-heading"><div><p class="eyebrow">{{ workspace.organization?.name || 'Meu escritório' }}</p><h2>Visão geral</h2></div><div class="refresh-tools"><small v-if="loadedAt">Atualizado às {{ loadedAt }}</small><button class="refresh-button" type="button" :disabled="loading" @click="load"><AppIcon name="refresh" />{{ loading ? 'Carregando…' : 'Atualizar' }}</button></div></header>
-    <section class="office-banner" aria-label="Seu escritório em um só lugar"><img :src="bannerUrl" alt="Equipe contábil revisando documentos em um escritório" width="2172" height="724" fetchpriority="high" /><div class="banner-copy"><h3>Seu escritório,<br>em um só lugar.</h3><p>Acompanhe suas empresas e dê sequência às conferências do dia.</p><div class="banner-actions"><RouterLink class="banner-primary" to="/lotes/novo"><AppIcon name="plus" />Importar notas</RouterLink><RouterLink class="banner-secondary" to="/lotes">Ver histórico</RouterLink></div></div></section>
+    <PavilionWelcome :batch="latestBatch" :detail="latestDetail" @resume="router.push(`/lotes/${$event.id}`)" />
+    <header class="dashboard-heading"><div><p class="eyebrow">{{ workspace.organization?.name || 'Meu escritório' }}</p><h2>Movimentação do escritório</h2></div><div class="refresh-tools"><small v-if="loadedAt">Atualizado às {{ loadedAt }}</small><button class="refresh-button" type="button" :disabled="loading" @click="load"><AppIcon name="refresh" />{{ loading ? 'Carregando…' : 'Atualizar' }}</button></div></header>
     <p v-if="error" class="form-error" role="alert">{{ error }} <button type="button" class="text-action" :disabled="loading" @click="load">Tentar novamente</button></p>
     <div class="dashboard-filters"><label>Empresa<select v-model="selectedCompany"><option value="">Todas as empresas</option><option v-for="company in workspace.companies" :key="company.id" :value="company.id">{{ company.tradeName || company.legalName }} · {{ company.state }}{{ company.active ? '' : ' · Inativa' }}</option></select></label><label>Período de importação<select v-model="selectedPeriod"><option value="all">Todo o histórico</option><option v-for="period in periods" :key="period.value" :value="period.value">{{ period.label }}</option></select></label><RouterLink class="company-shortcut" to="/empresas"><AppIcon name="companies" />Gerenciar empresas</RouterLink></div>
     <p v-if="loading && !loadedAt" class="dashboard-empty" role="status">Carregando notas e cálculos salvos…</p>
@@ -139,21 +147,11 @@ onMounted(load)
 
 <style scoped>
 .dashboard { max-width: 1180px; margin: 0 auto; }
-.dashboard-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+.dashboard-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 28px 0 16px; }
 .dashboard-heading h2 { margin: 7px 0 0; font-size: 26px; letter-spacing: -.04em; line-height: 1.2; color: #17233a; }
 .refresh-tools { display: flex; align-items: center; gap: 12px; color: #6a788d; }
 .refresh-tools small { font-size: 11px; }
 .refresh-button { display: inline-flex; gap: 7px; align-items: center; border: 1px solid #dfe6f1; border-radius: 8px; background: white; color: #4b5d7d; padding: 8px 10px; cursor: pointer; font-size: 12px; }
-.office-banner { position: relative; isolation: isolate; overflow: hidden; border-radius: 16px; min-height: 218px; margin-bottom: 23px; background: #111c2e; }
-.office-banner img { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: center top; }
-.office-banner::after { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, #111c2eeb, #111c2ecc 27%, #111c2e36 55%, #111c2e00 78%); }
-.banner-copy { padding: 28px 30px; color: white; max-width: 405px; }
-.banner-copy h3 { margin: 0 0 12px; font-size: 29px; letter-spacing: -.035em; line-height: 1.15; }
-.banner-copy p { max-width: 285px; margin: 0 0 20px; color: #e3eaf7; font-size: 13px; line-height: 1.6; }
-.banner-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.banner-actions a { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 9px 13px; font-size: 12px; font-weight: 650; border-radius: 9px; text-decoration: none; }
-.banner-primary { background: white; color: #263d9e; border: 1px solid white; }
-.banner-secondary { background: #17233a66; color: white; border: 1px solid #bdc9e65c; }
 .dashboard-filters { display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,.8fr) auto; gap: 14px; align-items: end; margin: 22px 0; }
 .dashboard-filters label { display: grid; gap: 6px; color: #6a788d; font-size: 12px; }
 .dashboard-filters select { font-size: 13px; text-overflow: ellipsis; }
@@ -233,11 +231,6 @@ onMounted(load)
 }
 @media (max-width: 650px) {
   .dashboard-heading, .refresh-tools { flex-wrap: wrap; }
-  .office-banner { min-height: 235px; }
-  .banner-copy { padding: 25px 20px; max-width: 285px; }
-  .banner-copy h3 { font-size: 25px; }
-  .office-banner img { object-position: 62% center; opacity: .7; }
-  .office-banner::after { background: linear-gradient(90deg,#111c2ef0,#111c2e8a 70%,#111c2e44); }
   .dashboard-filters { grid-template-columns: 1fr; }
   .company-shortcut { grid-column: auto; }
   .dashboard-stats > div { padding: 0 12px; }

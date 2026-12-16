@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import type { RecoverableImport } from '@motor/contracts'
 import AppIcon from '../../components/ui/AppIcon.vue'
@@ -20,6 +20,9 @@ const { workspace } = storeToRefs(workspaceStore)
 const recoveries = ref<readonly RecoverableImport[]>([])
 const loading = ref(true)
 const loaded = ref(false)
+watch([loaded, () => route.query.buscar], ([ready, focus]) => {
+  if (ready && focus === '1') document.getElementById('batch-history-search')?.focus()
+}, { flush: 'post' })
 const loadedAt = ref(new Date())
 const loadError = ref('')
 const operationError = ref('')
@@ -128,7 +131,7 @@ onMounted(load)
       </section>
 
       <div class="history-tools">
-        <label class="history-search"><AppIcon name="search" /><input v-model="search" type="search" aria-label="Buscar lote ou empresa" placeholder="Buscar lote ou empresa"></label>
+        <label class="history-search"><AppIcon name="search" /><input id="batch-history-search" v-model="search" type="search" aria-label="Buscar lote ou empresa" placeholder="Buscar lote ou empresa"></label>
         <select v-model="selectedPeriod" aria-label="Período de importação"><option value="">Todos os períodos</option><option v-for="period in periods" :key="period.value" :value="period.value">{{ period.label }}</option></select>
         <select v-model="selectedCompany" aria-label="Empresa do lote"><option value="">Todas as empresas</option><option v-for="company in companies" :key="company.id" :value="company.id">{{ company.tradeName || company.legalName }}{{ company.active ? '' : ' · Inativa' }}</option></select>
         <select v-model="selectedStatus" aria-label="Situação do lote"><option value="">Todas as situações</option><option value="attention">A conferir</option><option value="complete">Concluídos</option><option value="processing">Em importação</option><option value="stopped">Interrompidos ou com falha</option><option value="excluded">Fora do cálculo</option><option value="files">Sem notas</option></select>
