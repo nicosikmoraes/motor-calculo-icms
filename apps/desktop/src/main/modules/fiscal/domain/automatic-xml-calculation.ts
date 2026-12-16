@@ -69,7 +69,7 @@ export function calculateAutomaticItem(nfe: NormalizedNfe, item: NormalizedNfeIt
   try {
     const tax = item.declaredIcms
     const scope = companyCnpj ? purchaseStScope(nfe, item, {}, companyCnpj) : undefined
-    if (!scope || scope.catalog.status !== 'FOUND' || specificStSector(item.ncm, item.cest, item.fuelAnpCode)
+    if (!scope || scope.catalog.status !== 'FOUND' || scope.catalog.row.article === 13 || specificStSector(item.ncm, item.cest, item.fuelAnpCode)
       || tax?.cst !== '10' || tax.stBaseMode !== '4' || tax.amount === undefined || tax.stRate === undefined || tax.rate === undefined
       || (nfe.finalConsumerIndicator !== '0' && !resaleConfirmed) || scope.buyer.stateRegistrationIndicator !== '1' || scope.supplier.taxRegimeCode !== '3') return xml()
     const coverage = paranaFcpStCoverage(nfe.issuedAt?.slice(0, 10), item.ncm)
