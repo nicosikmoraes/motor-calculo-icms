@@ -1,5 +1,6 @@
 # Blueprint do Render: a API NestJS e a landing pública, lidas do repositório a cada push na main.
 # Segredos (sync: false) não ficam aqui: são preenchidos no painel do Render na primeira criação.
+# Chama o pnpm pelo Corepack porque o diretório de binários do Render é somente leitura.
 services:
   - type: web
     name: contabilinico-api
@@ -11,11 +12,10 @@ services:
     # Só instala a API e o que ela importa (sem Electron). As migrations rodam no build porque o plano
     # gratuito não tem pre-deploy; usam DIRECT_URL (conexão direta do Neon), veja prisma.config.ts.
     buildCommand: >-
-      corepack enable &&
-      pnpm install --frozen-lockfile --filter @motor/api... &&
-      pnpm --filter @motor/api build &&
-      pnpm --filter @motor/api prisma:migrate-deploy
-    startCommand: pnpm --filter @motor/api start:prod
+      corepack pnpm install --frozen-lockfile --filter @motor/api... &&
+      corepack pnpm --filter @motor/api build &&
+      corepack pnpm --filter @motor/api prisma:migrate-deploy
+    startCommand: corepack pnpm --filter @motor/api start:prod
     healthCheckPath: /
     envVars:
       - key: NODE_VERSION
@@ -43,9 +43,8 @@ services:
     branch: main
     autoDeploy: true
     buildCommand: >-
-      corepack enable &&
-      pnpm install --frozen-lockfile --filter @motor/web... &&
-      pnpm --filter @motor/web build
+      corepack pnpm install --frozen-lockfile --filter @motor/web... &&
+      corepack pnpm --filter @motor/web build
     staticPublishPath: apps/web/dist
     envVars:
       - key: NODE_VERSION
