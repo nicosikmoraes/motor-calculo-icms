@@ -271,6 +271,10 @@ function dateTime(value?: string): string {
   return Number.isFinite(date.getTime()) ? date.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : value
 }
 function calculationLabel(item: FiscalItemSummary): string {
+  if (hasSavedCalculation(item) && item.calculation.rule?.id === 'PR_ST_ELECTRONICS_REVOKED') return 'Sem ICMS-ST no segmento'
+  const purpose = item.calculation.inputs.find(input => input.name === 'calculationPurpose')?.value
+  if (hasSavedCalculation(item) && purpose === 'XML_OWN_ICMS_REVIEW') return 'Conferência do ICMS próprio'
+  if (hasSavedCalculation(item) && purpose === 'INTERSTATE_ENTRY_RATE_ESTIMATE') return 'Equalização de entrada · estimativa'
   if (!isEligibleItem(item)) return 'Fora da entrada interestadual'
   const documentary = documentaryTaxReview(item.calculation)
   if (documentary) return documentary.title + ' · sem apuração'

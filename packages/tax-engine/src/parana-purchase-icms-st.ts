@@ -22,6 +22,7 @@ export interface ParanaPurchaseIcmsStInput {
   /** CRT 1: base própria conferida sem IPI; a dedução não usa pCredSN/vCredICMSSN. */
   simpleDeductionBase?: string
   simpleDeductionConfirmed?: boolean
+  simpleImportAtFourPercent?: boolean
   /** Alíquota interna do PR informada pela regra fiscal aplicável ao NCM/CEST. */
   internalRate?: string
   /** Carga interna usada no ajuste de MVA, incluindo FECOP quando aplicável. */
@@ -65,8 +66,9 @@ export function calculateParanaPurchaseIcmsSt(input: ParanaPurchaseIcmsStInput):
   }
   if (input.supplierRegime === undefined) return pending('Confirme que o fornecedor está no regime normal (CRT 3).')
   const simple = input.supplierRegime === '1'
+  const simpleImport = simple && input.simpleImportAtFourPercent === true && input.merchandiseOrigin === '1'
   if (!simple && input.supplierRegime !== '3') return pending('Regime do fornecedor fora da cobertura CRT 1/3.', 'UNSUPPORTED')
-  if (simple && (input.issuerState === 'PR' || !['0','4','5'].includes(input.merchandiseOrigin ?? '')))
+  if (simple && (input.issuerState === 'PR' || (!simpleImport && !['0','4','5'].includes(input.merchandiseOrigin ?? ''))))
     return pending('O recorte do Simples atende remetente interestadual e mercadoria nacional (origem 0, 4 ou 5). Outros casos exigem regra própria.', 'UNSUPPORTED')
   if (simple && (input.simpleDeductionConfirmed !== true || input.simpleDeductionBase === undefined))
     return pending('Confirme a base da operação própria do remetente do Simples, sem usar o crédito permitido como dedução da ST.')
@@ -93,8 +95,9 @@ export function calculateParanaPurchaseIcmsSt(input: ParanaPurchaseIcmsStInput):
     const adjustmentRate = decimalText(input.mvaAdjustmentInternalRate ?? input.internalRate)
     const ownRate = decimalText(input.ownOperationRate)
     const simpleBase = simple ? decimalText(input.simpleDeductionBase!) : undefined
-    if (simple && (ownRate !== '12' || input.ownIcmsAmount !== undefined))
-      return pending('Neste recorte do Simples, a dedução usa a base própria confirmada × alíquota interestadual de 12%, sem ICMS declarado ou crédito do Simples.')
+    const simpleRate = simpleImport ? '4' : '12'
+    if (simple && (ownRate !== simpleRate || input.ownIcmsAmount !== undefined))
+      return pending(`Neste recorte do Simples, a dedução usa a base própria confirmada × alíquota interestadual de ${simpleRate}%, sem ICMS declarado ou crédito do Simples.`)
     for (const value of [...Object.values(amounts), mva, internalRate, adjustmentRate, ownRate, ...(declaredOwnIcms !== undefined ? [declaredOwnIcms] : []), ...(simpleBase !== undefined ? [simpleBase] : [])]) {
       if (compareDecimals(value, '0') < 0) return pending('Valor negativo requer revisão; não será convertido em positivo.')
     }
@@ -106,7 +109,7 @@ export function calculateParanaPurchaseIcmsSt(input: ParanaPurchaseIcmsStInput):
     if (importedFour && input.merchandiseOrigin !== undefined && !['1', '2', '3', '8'].includes(input.merchandiseOrigin)) {
       return pending('A origem da mercadoria informada não comprova o enquadramento na operação interestadual a 4%. Revise a classificação e a alíquota.')
     }
-    if (mvaMode === 'ORIGINAL' && importedFour) {
+    if (mvaMode === 'ORIGINAL' && importedFour && !simpleImport) {
       return pending('A operação interestadual a 4% exige conferir o ajuste de MVA. Use o ajuste para importados ou informe a MVA final com a regra específica.')
     }
     if (mvaMode === 'ADJUSTED_IMPORT_4' && (!importedFour || !['1', '2', '3', '8'].includes(input.merchandiseOrigin ?? '')
@@ -156,7 +159,7 @@ export function calculateParanaPurchaseIcmsSt(input: ParanaPurchaseIcmsStInput):
       rule: { id: 'PARANA_PURCHASE_ICMS_ST_MVA', version: 5,
         legalBasis: legalBasis + (mvaMode === 'ADJUSTED_IMPORT_4' ? '; SEFA/PR, Cálculo da MVA ajustada para importados sujeitos a 4%'
           : mvaMode === 'ADJUSTED_INTERSTATE' ? '; RICMS/PR, Anexo IX, art. 1º, §§ 5º e 6º (ajuste geral interestadual)' : '')
-          + (simple ? '; RICMS/PR, Anexo IX, arts. 1º, § 4º, II/III, e 11, § 4º; Convênio ICMS 35/2011; Resolução do Senado 22/1989' : '') },
+          + (simple ? `; RICMS/PR, Anexo IX, arts. 1º, § 4º, II/III, e 11, § 4º; Convênio ICMS 35/2011; Resolução do Senado ${simpleImport ? '13/2012' : '22/1989'}` : '') },
       inputs: inputs.map(entry => ({ ...entry, treatment: entry.name === 'discountAmount' && compareDecimals(amounts.discount, '0') === 0
         ? 'EXCLUDED' : 'INCLUDED' })),
       steps: [

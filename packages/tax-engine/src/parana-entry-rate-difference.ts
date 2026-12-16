@@ -24,7 +24,7 @@ export function calculateParanaEntryRateDifference(input: ParanaEntryRateDiffere
   })
   const date = input.operationDate
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) return pending('Informe uma data válida da operação.')
-  if (date < '2024-03-18' || date > '2026-10-18') return pending('Data fora da vigência conferida desta versão da antecipação de entrada.', 'UNSUPPORTED')
+  if (date < '2024-03-18' || date > '2027-12-31') return pending('Data fora da cobertura da antecipação de entrada nesta versão.', 'UNSUPPORTED')
   const states = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO']
   if (input.recipientState !== 'PR' || !states.includes(input.issuerState ?? '')) return pending('Esta antecipação atende aquisição interestadual destinada ao Paraná.', 'UNSUPPORTED')
   if (input.supplierRegime !== '3') return pending('Fornecedor fora do regime normal exige regra própria para a antecipação.', 'UNSUPPORTED')

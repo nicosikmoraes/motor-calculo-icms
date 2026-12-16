@@ -66,7 +66,8 @@ export function getBatchConsolidationDocuments(connection: SqliteDatabase, batch
         if (memory?.status === 'CALCULATED' && memory.component === 'ICMS_ENTRY' && readItemFiscalAnswers(memory).entryMethod === 'RATE_DIFFERENCE'
           && !['6101','6102'].includes(item.cfop ?? '')) return { cfop: item.cfop, itemNumber: item.itemNumber, memory: { ...memory,
             status: 'PENDING_RULE' as const, reason: 'Amostra grátis, bonificação ou outra remessa exige regra própria de entrada. A simulação anterior está preservada para auditoria.' } }
-        if (memory?.status === 'CALCULATED' && !isAutomaticXmlCalculation(memory) && (memory.component ?? memory.result?.component) === 'ICMS_ST') {
+        if (memory?.status === 'CALCULATED' && !isAutomaticXmlCalculation(memory) && memory.rule?.id !== 'PR_ST_ELECTRONICS_REVOKED'
+          && (memory.component ?? memory.result?.component) === 'ICMS_ST') {
           const answers = readItemFiscalAnswers(memory)
           const scope = purchaseStScope(nfe, item, answers, company?.cnpj)
           const regime = scope?.supplier.taxRegimeCode ?? (answers.stSupplierNormalConfirmed ? '3' : undefined)
