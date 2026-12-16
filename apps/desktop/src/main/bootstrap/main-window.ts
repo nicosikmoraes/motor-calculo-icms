@@ -18,6 +18,7 @@ export function createWindowManager(runtimeDirectory: string, icon: string) {
       ...(isWindows ? {
         titleBarStyle: 'hidden',
         titleBarOverlay: { color: '#121e32', symbolColor: '#eef3fb', height: 38 },
+        accentColor: false,
         autoHideMenuBar: true,
       } : {}),
       webPreferences: {
