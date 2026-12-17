@@ -11,6 +11,8 @@ import CalculationMemoryDetails from '../../components/fiscal/CalculationMemoryD
 import BatchConsolidationSummary from '../../components/batches/BatchConsolidationSummary.vue'
 import ItemFiscalQuestions from '../../components/fiscal/ItemFiscalQuestions.vue'
 import DocumentPurchaseReview from '../../components/fiscal/DocumentPurchaseReview.vue'
+import AppIcon from '../../components/ui/AppIcon.vue'
+import PavilionSelect from '../../components/ui/PavilionSelect.vue'
 import { useWorkspaceStore } from '../../stores/workspace'
 import { itemEstimatePremise } from '../../concerns/batches/item-estimates'
 
@@ -33,6 +35,14 @@ const activePanel = ref<DetailPanel>('overview')
 const search = ref('')
 const documentFilter = ref('eligibleCfop')
 const focusedItem = ref('')
+const resultTypes = [
+  { value: 'estimated', label: 'Estimativa', description: 'Cálculo baseado em premissas.', tone: 'badge-amber' },
+  { value: 'own', label: 'ICMS próprio', description: 'Conferência do imposto destacado no XML.', tone: 'badge-blue' },
+  { value: 'saved', label: 'Cálculo salvo', description: 'Demais resultados calculados.', tone: 'badge-green' },
+] as const
+type ResultType = typeof resultTypes[number]['value']
+const resultOptions = [{ value: '', label: 'Todos os tipos' }, ...resultTypes]
+const quickType = ref('')
 const quickSearch = ref('')
 const quickSelection = ref('')
 const openDocuments = ref(new Set<string>())
@@ -94,14 +104,45 @@ const pendingItems = computed(() => detail.value?.documents.flatMap((document) =
     .filter((item) => item.classification !== 'CLASSIFICADO')
     .map((item) => ({ document, item })),
 ) ?? [])
-const quickItems = computed(() => detail.value?.documents.flatMap(document => document.items
-  .filter(isEligibleItem).map(item => ({ document, item, key: itemKey(document, item), premise: itemEstimatePremise(item.calculation) }))) ?? [])
+const quickItems = computed(() => detail.value?.documents.flatMap(document => document.items.filter(isEligibleItem).map(item => {
+  const premise = itemEstimatePremise(item.calculation)
+  return { document, item, key: itemKey(document, item), premise, type: resultType(item, premise) }
+})) ?? [])
+const resultCounts = computed(() => {
+  const counts: Record<ResultType, number> = { estimated: 0, own: 0, saved: 0 }
+  for (const entry of quickItems.value) if (entry.type) counts[entry.type]++
+  return counts
+})
 const quickResults = computed(() => {
-  const query = quickSearch.value.trim().toLocaleLowerCase('pt-BR')
-  return quickItems.value.filter(({ document, item }) => `${document.number} ${item.description ?? ''} ${item.itemNumber}`.toLocaleLowerCase('pt-BR').includes(query))
+  const query = searchText(quickSearch.value.trim())
+  return quickItems.value.filter(({ document, item, type }) => (!quickType.value || type === quickType.value)
+    && searchText([document.number, item.description, item.supplierProductCode, item.itemNumber].join(' ')).includes(query))
 })
 const quickItem = computed(() => quickResults.value.find(entry => entry.key === quickSelection.value)
-  ?? quickResults.value.find(entry => entry.premise) ?? quickResults.value[0])
+  ?? quickResults.value.find(entry => entry.type === 'estimated' && entry.premise) ?? quickResults.value[0])
+
+function searchText(value: string): string {
+  return value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR')
+}
+
+function resultType(item: FiscalItemSummary, premise?: string): ResultType | undefined {
+  if (!hasSavedCalculation(item)) return undefined
+  const purpose = item.calculation.inputs.find(input => input.name === 'calculationPurpose')?.value
+  if (purpose === 'XML_OWN_ICMS_REVIEW') return 'own'
+  if (premise || purpose === 'INTERSTATE_ENTRY_ST_ESTIMATE' || purpose === 'INTERSTATE_ENTRY_RATE_ESTIMATE') return 'estimated'
+  return 'saved'
+}
+
+function estimateContext(item: FiscalItemSummary): string {
+  if (item.calculation.inputs.some(input => input.name === 'entryCalculationAssumptions' && input.value)) {
+    return 'Revenda com base por MVA. Responsabilidade pelo imposto e pagamentos anteriores não verificados.'
+  }
+  return item.calculation.reason || 'Consulte as entradas e a regra na memória do cálculo.'
+}
+
+function clearQuickFilters(): void {
+  quickSearch.value = ''; quickType.value = ''; quickSelection.value = ''
+}
 
 function itemKey(document: FiscalDocumentSummary, item: FiscalItemSummary): string {
   return `${document.id}:${item.itemNumber}`
@@ -409,6 +450,7 @@ watch(() => route.query.painel, revealHash)
 watch(() => route.params.id, () => {
   detail.value = null; selectedRunId.value = ''; activePanel.value = 'documents'; fiscalIndex.value = 0
   notice.value = ''; noticePending.value = false
+  clearQuickFilters()
   focusedItem.value = ''; openDocuments.value.clear(); search.value = ''; documentFilter.value = 'all'
   void initialize()
 })
@@ -422,8 +464,7 @@ watch(() => route.params.id, () => {
     <div v-if="!detail" class="card loading-card" role="status"><span class="loading-dot" aria-hidden="true"></span>{{ error ? 'O lote não pôde ser carregado.' : 'Carregando os dados do lote…' }}<button v-if="error" class="button secondary" @click="initialize">Tentar novamente</button></div>
     <template v-if="detail">
       <header class="batch-header">
-        <div class="header-title"><div class="header-tags"><span class="eyebrow">Conferência do lote</span><span class="badge badge-neutral">{{ ingestionLabel(detail.batch.status) }}</span><span class="badge" :class="detail.batch.environmentCode === '2' ? 'badge-amber' : 'badge-blue'">{{ environment(detail.batch.environmentCode) }}</span></div>
-          <h2>{{ detail.batch.originalName || 'Lote fiscal' }}</h2>
+        <div class="header-title"><div class="header-tags"><h2>{{ detail.batch.originalName || 'Lote fiscal' }}</h2><span class="badge badge-neutral">{{ ingestionLabel(detail.batch.status) }}</span><span class="badge" :class="detail.batch.environmentCode === '2' ? 'badge-amber' : 'badge-blue'">{{ environment(detail.batch.environmentCode) }}</span></div>
           <p>{{ detail.batch.companyName || 'Empresa não informada' }}<span aria-hidden="true"> · </span>Importado em {{ dateTime(detail.batch.receivedAt) }}</p>
         </div>
         <div class="header-actions">
@@ -436,10 +477,10 @@ watch(() => route.params.id, () => {
       </header>
 
       <div class="batch-metrics" aria-label="Situação dos itens">
-        <button class="card metric" @click="showDocuments()"><span class="metric-caption">Documentos fiscais<span class="metric-symbol" aria-hidden="true">▤</span></span><strong>{{ detail.batch.totalDocuments }}</strong><small>{{ itemCount }} itens neste lote</small></button>
-        <button class="card metric" @click="showDocuments('calculated')"><span class="metric-caption">Itens calculados<span class="metric-symbol green" aria-hidden="true">✓</span></span><strong>{{ calculatedCount }}<span class="metric-denominator"> / {{ eligibleItemCount }}</span></strong><small>{{ calculatedPercent }}% dos itens elegíveis com cálculo salvo</small></button>
-        <button class="card metric" @click="reviewMode = 'pending'; activePanel = 'pending'"><span class="metric-caption">Notas para classificar<span class="metric-symbol amber" aria-hidden="true">!</span></span><strong>{{ documentsNeedingDecision.length }}</strong><small>{{ remainingCalculationItems.length }} itens aguardam cálculo</small></button>
-        <button class="card metric" @click="showDocuments('divergent')"><span class="metric-caption">Itens com divergência<span class="metric-symbol rose" aria-hidden="true">≠</span></span><strong>{{ divergentCount }}</strong><small>Base ou ICMS acima da tolerância</small></button>
+        <button class="card metric" @click="showDocuments()"><span class="metric-caption">Documentos fiscais<span class="metric-symbol" aria-hidden="true"><AppIcon name="archive" /></span></span><strong>{{ detail.batch.totalDocuments }}</strong><small>{{ itemCount }} itens neste lote</small></button>
+        <button class="card metric" @click="showDocuments('calculated')"><span class="metric-caption">Itens calculados<span class="metric-symbol green" aria-hidden="true"><AppIcon name="document-check" /></span></span><strong>{{ calculatedCount }}<span class="metric-denominator"> / {{ eligibleItemCount }}</span></strong><small>{{ calculatedPercent }}% dos itens elegíveis com cálculo salvo</small></button>
+        <button class="card metric" @click="reviewMode = 'pending'; activePanel = 'pending'"><span class="metric-caption">Notas para classificar<span class="metric-symbol amber" aria-hidden="true"><AppIcon name="search" /></span></span><strong>{{ documentsNeedingDecision.length }}</strong><small>{{ remainingCalculationItems.length }} itens aguardam cálculo</small></button>
+        <button class="card metric" @click="showDocuments('divergent')"><span class="metric-caption">Itens com divergência<span class="metric-symbol rose" aria-hidden="true"><AppIcon name="info" /></span></span><strong>{{ divergentCount }}</strong><small>Base ou ICMS acima da tolerância</small></button>
       </div>
 
       <nav class="detail-navigation" aria-label="Áreas do lote">
@@ -450,6 +491,72 @@ watch(() => route.params.id, () => {
       </nav>
 
       <section v-show="activePanel === 'overview'" class="panel-stack" aria-label="Resumo do lote">
+        <template v-if="quickItems.length">
+          <section class="card result-types" aria-labelledby="result-types-title">
+            <header class="result-types-heading">
+              <h3 id="result-types-title">Resultados por tipo</h3>
+              <button type="button" class="button secondary" @click="clearQuickFilters">Ver todos</button>
+            </header>
+            <div class="result-type-grid" role="group" aria-label="Filtrar por tipo de resultado">
+              <button v-for="result in resultTypes" :key="result.value" type="button" :aria-pressed="quickType === result.value" @click="quickType = quickType === result.value ? '' : result.value">
+                <span class="badge" :class="result.tone">{{ result.label }}</span>
+                <strong>{{ resultCounts[result.value].toLocaleString('pt-BR') }}</strong>
+                <small>{{ result.description }}</small>
+              </button>
+            </div>
+          </section>
+
+          <div class="pavilion-review">
+            <section class="card pavilion-item-list" aria-labelledby="pavilion-items-title">
+              <header>
+                <div class="result-types-heading">
+                  <h3 id="pavilion-items-title">Itens do recorte</h3>
+                  <span class="muted" role="status">{{ quickResults.length }} {{ quickResults.length === 1 ? 'item' : 'itens' }}</span>
+                </div>
+                <div class="result-search">
+                  <label class="result-search-field"><span>Busca</span><span><AppIcon name="search" /><input v-model="quickSearch" type="search" placeholder="Item ou nota" /></span></label>
+                  <PavilionSelect v-model="quickType" label="Tipo de resultado" icon="settings" :options="resultOptions" hide-indicator />
+                </div>
+              </header>
+              <div class="pavilion-item-scroll">
+                <button v-for="entry in quickResults" :key="entry.key" type="button" :aria-pressed="entry.key === quickItem?.key" @click="quickSelection = entry.key">
+                  <span class="result-item-icon"><AppIcon name="archive" /></span>
+                  <span class="result-item-name"><strong>{{ entry.item.description || entry.item.supplierProductCode || 'Produto sem descrição' }}</strong><small>NF-e {{ entry.document.number }} · item {{ entry.item.itemNumber }}</small></span>
+                  <b v-if="hasSavedCalculation(entry.item)">{{ money(entry.item.calculation.result?.amount) }}</b>
+                </button>
+                <p v-if="!quickResults.length">Nenhum item corresponde à busca e ao tipo selecionado.</p>
+              </div>
+            </section>
+            <section v-if="quickItem" class="card pavilion-memory" aria-labelledby="pavilion-memory-title">
+              <header class="result-memory-header" aria-live="polite">
+                <div class="result-memory-context">
+                  <h3 id="pavilion-memory-title">Memória de cálculo</h3>
+                  <span class="badge" :class="quickItem.type === 'estimated' ? 'badge-amber' : quickItem.type === 'saved' ? 'badge-green' : 'badge-blue'">{{ quickItem.type === 'estimated' ? 'Estimativa' : calculationLabel(quickItem.item) }}</span>
+                </div>
+                <h4>{{ quickItem.item.description || quickItem.item.supplierProductCode || 'Produto sem descrição' }}</h4>
+                <p>NF-e {{ quickItem.document.number }} · item {{ quickItem.item.itemNumber }}</p>
+              </header>
+              <div class="pavilion-memory-content">
+                <div v-if="hasSavedCalculation(quickItem.item)" class="result-value">
+                  <strong class="pavilion-memory-value">{{ money(quickItem.item.calculation.result?.amount) }}</strong>
+                  <span>{{ quickItem.type === 'estimated' ? 'Resultado estimado' : quickItem.type === 'own' ? 'ICMS próprio em conferência' : 'Resultado salvo' }}</span>
+                </div>
+                <div v-if="quickItem.type === 'estimated' || quickItem.type === 'own'" class="result-premise" :class="{ 'own-icms': quickItem.type === 'own' }">
+                  <strong>{{ quickItem.type === 'estimated' ? 'Premissas da estimativa' : 'Conferência do ICMS próprio' }}</strong>
+                  <p>{{ quickItem.type === 'estimated' ? quickItem.premise || estimateContext(quickItem.item) : quickItem.item.calculation.reason || 'Conferência do ICMS próprio declarado no XML.' }}</p>
+                </div>
+                <dl class="result-facts">
+                  <div><dt>CFOP no XML</dt><dd>{{ quickItem.item.cfop || '—' }}</dd></div>
+                  <div><dt>NCM no XML</dt><dd>{{ quickItem.item.ncm || '—' }}</dd></div>
+                  <div><dt>{{ quickItem.type === 'own' ? 'ICMS próprio declarado' : 'Valor do produto' }}</dt><dd>{{ money(quickItem.type === 'own' ? quickItem.item.declaredIcmsAmount : quickItem.item.productAmount) }}</dd></div>
+                </dl>
+                <CalculationMemoryDetails :key="quickItem.key" :calculation="quickItem.item.calculation" />
+                <button class="button secondary" type="button" @click="showItem(quickItem.document, quickItem.item)">Abrir item na nota</button>
+              </div>
+            </section>
+            <div v-else class="card result-no-selection"><h3>Memória de cálculo</h3><p>Selecione um item para consultar os valores e as premissas.</p></div>
+          </div>
+        </template>
         <article class="card analysis-progress">
           <div class="progress-copy"><span class="section-kicker">Andamento da análise</span><h3>{{ documentsNeedingDecision.length || reviewItems.length ? 'Continue a conferência do lote' : calculatedCount ? 'Confira os resultados salvos' : 'Consulte a situação dos documentos' }}</h3>
             <p>{{ calculatedCount }} itens calculados, {{ documentsNeedingDecision.length }} notas para classificar, {{ remainingCalculationItems.length }} itens sem cálculo, {{ documentaryItems.length }} com tratamento documental sem apuração e {{ calculatedDivergentItems.length }} calculados com divergências. {{ excludedEntryCount }} itens ficaram fora do cálculo e dos totais. O cálculo usa XML, MVA e alíquotas da regra aplicável; as premissas ficam na memória.</p>
@@ -458,31 +565,6 @@ watch(() => route.params.id, () => {
           <button v-if="documentsNeedingDecision.length || reviewItems.length" class="button secondary" @click="activePanel = 'pending'">Conferir e calcular</button>
           <button v-else class="button secondary" @click="showDocuments()">Ver notas e itens</button>
         </article>
-        <div v-if="quickItems.length" class="pavilion-review">
-          <section class="card pavilion-item-list" aria-labelledby="pavilion-items-title">
-            <header>
-              <h3 id="pavilion-items-title">Itens do lote</h3>
-              <input v-model="quickSearch" type="search" aria-label="Buscar item ou nota" placeholder="Buscar item ou nota" />
-            </header>
-            <div class="pavilion-item-scroll">
-              <button v-for="entry in quickResults" :key="entry.key" type="button" :aria-pressed="entry.key === quickItem?.key" @click="quickSelection = entry.key">
-                <span><strong>{{ entry.item.description || 'Produto sem descrição' }}</strong><small>NF-e {{ entry.document.number }} · item {{ entry.item.itemNumber }}</small></span>
-                <b v-if="hasSavedCalculation(entry.item)">{{ money(entry.item.calculation.result?.amount) }}</b>
-              </button>
-              <p v-if="!quickResults.length">Nenhum item corresponde à busca.</p>
-            </div>
-          </section>
-          <section v-if="quickItem" class="card pavilion-memory" aria-labelledby="pavilion-memory-title">
-            <h3 id="pavilion-memory-title">Memória de cálculo</h3>
-            <div class="pavilion-memory-content" aria-live="polite">
-              <span class="badge" :class="quickItem.premise ? 'badge-amber' : 'badge-blue'">{{ calculationLabel(quickItem.item) }}</span>
-              <strong v-if="hasSavedCalculation(quickItem.item)" class="pavilion-memory-value">{{ money(quickItem.item.calculation.result?.amount) }}</strong>
-              <p v-if="quickItem.premise">{{ quickItem.premise }}</p>
-              <CalculationMemoryDetails :key="quickItem.key" :calculation="quickItem.item.calculation" />
-              <button class="button secondary" type="button" @click="showItem(quickItem.document, quickItem.item)">Abrir item na nota</button>
-            </div>
-          </section>
-        </div>
         <div v-if="detail.consolidation" class="consolidation-area"><BatchConsolidationSummary :summary="detail.consolidation" /></div>
         <section class="card reassessment-panel" aria-labelledby="reassessment-title">
           <div class="section-heading"><div><span class="section-kicker">Registro de avaliações</span><h3 id="reassessment-title">Histórico das regras</h3><p>Compare o enquadramento da importação com as reavaliações salvas.</p></div><span class="badge badge-neutral">{{ detail.ruleAssessmentRuns.length }} reavaliações</span></div>
@@ -497,7 +579,7 @@ watch(() => route.params.id, () => {
         <div class="section-heading"><div><h3>Documentos fiscais</h3><p>Localize uma nota e expanda seus itens para conferir valores, respostas e memória.</p></div><span class="badge badge-neutral">{{ visibleDocuments.length }} de {{ detail.documents.length }} notas</span></div>
         <div class="card document-toolbar"><label class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input v-model="search" aria-label="Buscar notas e produtos" placeholder="Buscar por nota, produto, chave ou empresa"></label><label class="filter-field"><span>Situação dos itens</span><select v-model="documentFilter" aria-label="Filtrar documentos por situação"><option value="all">Todos os documentos</option><option value="other">Outro tipo</option><option value="eligibleCfop">Compras de outros estados para o PR</option><option value="pending">Sem cálculo / sem apuração</option><option value="divergent">Com divergência</option><option value="calculated">Com itens calculados</option></select></label></div>
         <details v-for="document in visibleDocuments" :key="document.id" :id="`nota-${document.id}`" class="card document-card" :open="openDocuments.has(document.id)" @toggle="($event.target as HTMLDetailsElement).open ? openDocuments.add(document.id) : openDocuments.delete(document.id)">
-          <summary class="document-heading"><span class="document-icon" aria-hidden="true">▤</span><div class="document-title"><strong>NF-e {{ document.number }} <span>Série {{ document.series }}</span></strong><small>{{ document.issuerName || document.issuerTaxId || document.companyName || 'Emitente não informado' }}</small></div><span class="document-counts"><span>{{ document.items.length }} produtos</span><span>{{ documentCalculated(document) }} calculados</span></span><span class="badge" :class="!document.eligibleForProcessing || (document.purchaseReview && !document.purchaseReview.decision) || documentReviewCount(document) ? 'badge-amber' : documentState(document) === 'Calculada' ? 'badge-green' : 'badge-blue'">{{ documentState(document) }}</span><span class="document-chevron" aria-hidden="true">⌄</span></summary>
+          <summary class="document-heading"><span class="document-icon" aria-hidden="true">▤</span><div class="document-title"><strong>NF-e {{ document.number }} <span>Série {{ document.series }}</span></strong><small>{{ document.issuerName || document.issuerTaxId || document.companyName || 'Emitente não informado' }}</small></div><span class="document-counts"><span>{{ document.items.length }} produtos</span><span>{{ documentCalculated(document) }} calculados</span></span><span class="badge" :class="!document.eligibleForProcessing || (document.purchaseReview && !document.purchaseReview.decision) || documentReviewCount(document) ? 'badge-amber' : documentState(document) === 'Calculada' ? 'badge-green' : 'badge-blue'">{{ documentState(document) }}</span></summary>
           <div class="document-body"><div class="document-context"><span>{{ document.companyName || 'Empresa não identificada' }}</span><span>{{ dateTime(document.issuedAt) }} · {{ environment(document.environmentCode) }}</span></div>
             <p v-if="document.pendingReason" class="inline-notice">{{ document.pendingReason }}</p>
             <p v-if="document.conflictResolution" class="inline-notice">{{ document.conflictResolution.reason }} <RouterLink class="text-button" :to="{ path: '/conflitos-notas', query: { key: document.accessKey } }">Comparar versões e decisões</RouterLink></p>
@@ -520,17 +602,17 @@ watch(() => route.params.id, () => {
                 <span v-if="isEligibleItem(item) && item.calculation.deferredAmount !== undefined">ICMS diferido <b>{{ money(item.calculation.deferredAmount) }}</b></span>
                 <template v-if="item.calculation.additionalComponents?.some(component => component.component === 'FCP_ST') || item.declaredFcpStAmount !== undefined"><span>FCP-ST declarado <b>{{ money(item.declaredFcpStAmount) }}</b></span><span>FCP-ST calculado <b>{{ money(isEligibleItem(item) ? item.calculation.additionalComponents?.find(component => component.component === 'FCP_ST')?.result?.amount : undefined) }}</b></span></template>
               </div>
-              <details class="item-analysis" :open="focusedItem === `item-${document.id}-${item.itemNumber}`"><summary>Dados e memória de cálculo <span class="analysis-toggle" aria-hidden="true"></span></summary><div class="item-analysis-grid"><div class="item-analysis-block"><h5>Cálculo da operação</h5><p v-if="!isEligibleItem(item)" class="muted">{{ item.entryCalculationExclusionReason || 'Este item não corresponde a uma compra de outro estado destinada à empresa do Paraná.' }}</p><ItemFiscalQuestions v-else-if="!document.purchaseReview" :batch-id="detail.batch.id" :document-id="document.id" :item-number="item.itemNumber" @saved="handleFiscalSaved" /><CalculationMemoryDetails :calculation="item.calculation" /></div><div class="item-analysis-block"><h5>Cadastro e enquadramento</h5><p class="muted">Classificação e seleção de regras deste produto.</p><ItemClassificationDetails :item="item" /><RuleAssessmentDetails :assessment="item.ruleAssessment" :original-assessment="item.originalRuleAssessment" /><div v-if="document.companyId && document.issuerTaxId?.length === 14 && item.supplierProductCode && profilesByCompany[document.companyId]?.length" class="catalog-inline-action"><label>Perfil fiscal do produto<select v-model="selectedProfiles[itemKey(document, item)]"><option value="">Escolher perfil</option><option v-for="profile in profilesByCompany[document.companyId]" :key="profile.id" :value="profile.id">{{ profile.name }}</option></select></label><button class="button secondary" type="button" :disabled="saving || !selectedProfiles[itemKey(document, item)]" @click="linkItem(document, item)">Vincular</button></div></div></div></details>
+              <details class="item-analysis" :open="focusedItem === `item-${document.id}-${item.itemNumber}`"><summary>Dados e memória de cálculo </summary><div class="item-analysis-grid"><div class="item-analysis-block"><h5>Cálculo da operação</h5><p v-if="!isEligibleItem(item)" class="muted">{{ item.entryCalculationExclusionReason || 'Este item não corresponde a uma compra de outro estado destinada à empresa do Paraná.' }}</p><ItemFiscalQuestions v-else-if="!document.purchaseReview" :batch-id="detail.batch.id" :document-id="document.id" :item-number="item.itemNumber" @saved="handleFiscalSaved" /><CalculationMemoryDetails :calculation="item.calculation" /></div><div class="item-analysis-block"><h5>Cadastro e enquadramento</h5><p class="muted">Classificação e seleção de regras deste produto.</p><ItemClassificationDetails :item="item" /><RuleAssessmentDetails :assessment="item.ruleAssessment" :original-assessment="item.originalRuleAssessment" /><div v-if="document.companyId && document.issuerTaxId?.length === 14 && item.supplierProductCode && profilesByCompany[document.companyId]?.length" class="catalog-inline-action"><label>Perfil fiscal do produto<select v-model="selectedProfiles[itemKey(document, item)]"><option value="">Escolher perfil</option><option v-for="profile in profilesByCompany[document.companyId]" :key="profile.id" :value="profile.id">{{ profile.name }}</option></select></label><button class="button secondary" type="button" :disabled="saving || !selectedProfiles[itemKey(document, item)]" @click="linkItem(document, item)">Vincular</button></div></div></div></details>
             </article>
             </div>
-            <details class="document-identification"><summary>Identificação da nota e chave de acesso<span aria-hidden="true">⌄</span></summary><dl class="document-data"><div><dt>Empresa analisada</dt><dd>{{ document.companyName || '—' }}</dd></div><div><dt>Emitente</dt><dd>{{ document.issuerName || document.issuerTaxId || '—' }}</dd></div><div><dt>Destinatário</dt><dd>{{ document.recipientName || document.recipientTaxId || '—' }}</dd></div><div><dt>Emissão e ambiente</dt><dd>{{ dateTime(document.issuedAt) }} · {{ environment(document.environmentCode) }} · Modelo {{ document.model }}</dd></div><div class="access-key"><dt>Chave de acesso</dt><dd class="monospace">{{ document.accessKey }}</dd></div></dl></details>
+            <details class="document-identification"><summary>Identificação da nota e chave de acesso</summary><dl class="document-data"><div><dt>Empresa analisada</dt><dd>{{ document.companyName || '—' }}</dd></div><div><dt>Emitente</dt><dd>{{ document.issuerName || document.issuerTaxId || '—' }}</dd></div><div><dt>Destinatário</dt><dd>{{ document.recipientName || document.recipientTaxId || '—' }}</dd></div><div><dt>Emissão e ambiente</dt><dd>{{ dateTime(document.issuedAt) }} · {{ environment(document.environmentCode) }} · Modelo {{ document.model }}</dd></div><div class="access-key"><dt>Chave de acesso</dt><dd class="monospace">{{ document.accessKey }}</dd></div></dl></details>
           </div>
         </details>
         <div v-if="!visibleDocuments.length" class="card empty-panel"><h4>{{ detail.documents.length ? 'Nenhuma nota corresponde à busca' : 'Nenhum documento normalizado' }}</h4><p>{{ detail.documents.length ? 'Experimente outro termo ou escolha todos os documentos.' : 'Confira os arquivos e diagnósticos para entender a importação.' }}</p><button v-if="detail.documents.length" class="button secondary" @click="showDocuments()">Limpar filtros</button><button v-else class="button secondary" @click="activePanel = 'files'">Ver arquivos e eventos</button></div>
       </section>
 
       <section v-show="activePanel === 'pending'" class="panel-stack" aria-label="Pendências do lote">
-        <div class="section-heading"><div><h3>Conferência do lote</h3><p>Confirme a destinação das notas e consulte os resultados.</p></div><span class="badge badge-neutral">{{ calculatedCount }} itens calculados</span></div>
+        <div class="section-heading"><div><h3>Conferência do lote</h3><p>Confirme a destinação das notas e revise pendências.</p></div><button v-if="quickItems.length" class="button secondary" type="button" @click="activePanel = 'overview'">Ver resultados por tipo</button></div>
         <div class="card review-controls">
           <div class="review-tabs" aria-label="Tipo de conferência"><button type="button" :aria-pressed="reviewMode === 'pending'" :class="{ active: reviewMode === 'pending' }" @click="reviewMode = 'pending'">Sem cálculo <span>{{ documentsNeedingDecision.length + remainingCalculationItems.length }}</span></button><button type="button" :aria-pressed="reviewMode === 'divergent'" :class="{ active: reviewMode === 'divergent' }" @click="reviewMode = 'divergent'">Calculados com divergência <span>{{ calculatedDivergentItems.length }}</span></button><button type="button" :aria-pressed="reviewMode === 'documentary'" :class="{ active: reviewMode === 'documentary' }" @click="reviewMode = 'documentary'">Sem apuração <span>{{ documentaryItems.length }}</span></button></div>
           <label v-if="reviewReasonGroups.length" class="review-reason-filter">Filtrar pelo motivo<select v-model="reviewReason"><option value="">Todos os motivos ({{ reviewModeItems.length }} itens)</option><option v-for="group in reviewReasonGroups" :key="group.reason" :value="group.reason">{{ group.count }} itens · {{ group.reason }}</option></select></label>
@@ -577,33 +659,66 @@ watch(() => route.params.id, () => {
 
 <style scoped>
 .batch-detail { color: #243650; }
-.breadcrumb { display: flex; align-items: center; gap: 10px; margin-bottom: 26px; color: #8290a5; font-size: 12px; }
-.breadcrumb a { color: #526788; text-decoration: none; }
+.breadcrumb { display: flex; align-items: center; gap: 10px; margin-bottom: 13px; color: #657895; font-size: 12px; }
+.breadcrumb a { color: #4b6083; text-decoration: none; }
 .breadcrumb a:hover { color: #455fdb; }
-.batch-header { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin-bottom: 22px; padding: 22px; border-radius: 13px; background: linear-gradient(90deg, #111c2ef5, #111c2eda 54%, #111c2e84), url('../../assets/pavilion-study.webp') center 56% / cover #111c2e; }
-.batch-header .eyebrow, .batch-header .header-title h2, .batch-header .header-title p, .batch-header .header-actions small { color: #f2f6ff; }
-.pavilion-review { display: grid; grid-template-columns: minmax(235px, .82fr) minmax(0, 1.35fr); gap: 14px; align-items: start; }
-.pavilion-item-list, .pavilion-memory { overflow: hidden; }
-.pavilion-item-list header, .pavilion-memory h3 { padding: 13px 15px; }
-.pavilion-item-list h3, .pavilion-memory h3 { margin: 0 0 6px; font-size: 15px; }
-.pavilion-item-list input { min-height: 35px; padding-block: 5px; }
-.pavilion-item-scroll { max-height: 320px; overflow-y: auto; }
-.pavilion-item-scroll button { display: flex; justify-content: space-between; align-items: start; gap: 12px; width: 100%; padding: 11px 13px; border: 0; border-top: 1px solid #e8edf4; color: #243759; background: #fff; text-align: left; cursor: pointer; }
-.pavilion-item-scroll button[aria-pressed=true] { box-shadow: inset 3px 0 #455fdb; background: #edf2ff; }
-.pavilion-item-scroll button span { min-width: 0; overflow-wrap: anywhere; }
-.pavilion-item-scroll button strong { display: block; font-size: 13px; }
-.pavilion-item-scroll button small { display: block; margin-top: 4px; color: #586b87; font-size: 11px; }
+.batch-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 15px; }
+.result-types { padding: 12px; }
+.result-types-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.result-types-heading h3, .pavilion-item-list h3, .result-no-selection h3 { margin: 0; color: #203557; font-size: 15px; letter-spacing: -.015em; }
+.result-types-heading .button { min-height: 32px; padding: 4px 9px; font-size: 11px; }
+.result-type-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin-top: 8px; }
+.result-type-grid button { display: grid; grid-template-columns: minmax(0,1fr) auto; justify-items: start; align-items: center; gap: 5px 6px; padding: 8px; color: #2b4267; text-align: left; border: 1px solid #dce5f4; border-radius: 9px; background: #f5f8ff; cursor: pointer; }
+.result-type-grid button:hover { background: #eef3ff; }
+.result-type-grid button[aria-pressed="true"] { border-color: #a9baea; background: #eaf0ff; }
+.result-type-grid strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.result-type-grid small { grid-column: 1 / -1; color: #4f6585; font-size: 11px; }
+.result-type-grid button:focus-visible, .pavilion-item-scroll button:focus-visible { outline: 2px solid #5973db; outline-offset: -2px; }
+.pavilion-review { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.3fr); gap: 12px; align-items: start; }
+.pavilion-item-list, .pavilion-memory, .result-no-selection { min-width: 0; overflow: hidden; }
+.pavilion-item-list header { padding: 11px 12px 7px; }
+.result-search { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,.83fr); gap: 7px; margin-top: 8px; align-items: end; }
+.result-search-field { display: grid; gap: 5px; color: #536581; font-size: 12px; font-weight: 650; }
+.result-search-field > span:first-child { padding-left: 2px; }
+.result-search-field > span:last-child { display: flex; align-items: center; gap: 7px; border: 1px solid #cedaee; border-radius: 10px; padding: 0 8px; color: #4864a0; }
+.result-search-field:focus-within > span:last-child { outline: 2px solid #536edc; outline-offset: 2px; }
+.result-search-field input { min-height: 43px; min-width: 0; padding: 0; border: 0; color: #25395c; font-size: 12px; }
+.result-search-field input:focus { outline: 0; }
+.pavilion-item-scroll { display: grid; align-content: start; gap: 3px; max-height: 380px; overflow-y: auto; padding: 5px 6px 6px; }
+.pavilion-item-scroll button { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 8px; border: 1px solid transparent; border-radius: 8px; color: #263e64; background: #fff; text-align: left; cursor: pointer; }
+.pavilion-item-scroll button:hover { background: #f5f8fd; }
+.pavilion-item-scroll button[aria-pressed="true"] { border-color: #b0bfe9; background: #eaf0ff; }
+.result-item-icon { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 7px; background: #eef3fc; color: #4057ba; }
+.result-item-icon .app-icon { width: 14px; height: 14px; }
+.result-item-name { min-width: 0; overflow-wrap: anywhere; flex: 1; }
+.pavilion-item-scroll button strong { display: block; font-size: 12px; }
+.pavilion-item-scroll button small { display: block; margin-top: 3px; color: #516886; font-size: 11px; }
 .pavilion-item-scroll button b { flex: none; font-size: 12px; }
-.pavilion-item-scroll p { margin: 0; padding: 12px; color: #586b87; font-size: 13px; }
-.pavilion-memory h3 { margin: 0; border-bottom: 1px solid #e8edf4; }
-.pavilion-memory-content { display: grid; justify-items: start; gap: 9px; padding: 14px 15px; }
-.pavilion-memory-value { color: #243759; font-size: 25px; font-variant-numeric: tabular-nums; }
-.pavilion-memory-content p { margin: 0; color: #405573; font-size: 13px; }
-@media (max-width: 850px) { .pavilion-review { grid-template-columns: minmax(0, 1fr); } }
+.pavilion-item-scroll p, .result-no-selection p { margin: 0; padding: 8px; color: #536986; font-size: 12px; }
+.result-no-selection { padding: 12px; }
+.result-no-selection p { padding-inline: 0; }
+.result-memory-header { padding: 12px 14px; color: #f3f7ff; background: linear-gradient(120deg,#152846,#263e74); }
+.result-memory-context { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 8px; }
+.result-memory-context h3, .result-memory-header p { margin: 0; color: #d5e2ff; font-size: 12px; }
+.result-memory-header h4 { margin: 6px 0 4px; font-size: 16px; overflow-wrap: anywhere; }
+.result-memory-header .badge { max-width: 100%; }
+.pavilion-memory-content { display: grid; gap: 9px; padding: 12px 14px; }
+.pavilion-memory-content .button { justify-self: start; }
+.result-value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; color: #526989; font-size: 12px; }
+.pavilion-memory-value { color: #20385f; font-size: 26px; font-variant-numeric: tabular-nums; }
+.result-premise { padding: 8px 9px; border: 1px solid #f0e1c4; border-radius: 8px; background: #fff7e7; color: #644b26; font-size: 12px; }
+.result-premise.own-icms { border-color: #dbe5f9; background: #edf3ff; color: #38517a; }
+.result-premise p { margin: 3px 0 0; }
+.result-facts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin: 0; }
+.result-facts div { padding: 7px; background: #eef3fd; border-radius: 7px; }
+.result-facts dt { color: #526987; font-size: 10px; }
+.result-facts dd { margin: 3px 0 0; color: #263e63; font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
+@media (max-width: 850px) { .pavilion-review { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 550px) { .result-type-grid, .result-search { grid-template-columns: minmax(0,1fr); } }
 .header-title { min-width: 0; }
 .header-tags { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; }
-.batch-header h2 { margin: 13px 0 9px; font-size: clamp(24px, 2.5vw, 34px); color: #15243d; font-weight: 750; letter-spacing: -.035em; overflow-wrap: anywhere; }
-.batch-header p { margin: 0; color: #718198; font-size: 13px; line-height: 1.6; }
+.batch-header h2 { margin: 0; font-size: clamp(24px, 2.5vw, 30px); color: #15243d; font-weight: 750; letter-spacing: -.035em; overflow-wrap: anywhere; }
+.batch-header p { margin: 4px 0 0; color: #718198; font-size: 13px; line-height: 1.6; }
 .header-actions { display: grid; flex: none; justify-items: end; gap: 9px; }
 .header-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .header-actions small { font-size: 10px; color: #8090a6; }
@@ -615,8 +730,8 @@ watch(() => route.params.id, () => {
 .badge-green { color: #278367; background: #e9f6f0; }
 .badge-amber { color: #946c20; background: #fff5df; }
 .badge-rose { color: #bd5360; background: #fff0f2; }
-.batch-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 28px; }
-.metric { padding: 19px 20px; text-align: left; font-family: inherit; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.batch-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 13px; }
+.metric { padding: 9px 11px; text-align: left; font-family: inherit; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
 .metric:hover { border-color: #bbcafa; box-shadow: 0 8px 22px #2439520c; }
 .metric:focus-visible, .detail-navigation button:focus-visible, .text-button:focus-visible { outline: 3px solid #455fdb50; outline-offset: 3px; }
 .metric-caption { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: #6b7d96; }
@@ -624,15 +739,15 @@ watch(() => route.params.id, () => {
 .metric-symbol.green { color: #398f73; background: #eaf5f0; }
 .metric-symbol.amber { color: #b48b3c; background: #fff7e8; }
 .metric-symbol.rose { color: #be6a79; background: #fff0f3; }
-.metric strong { display: block; margin: 14px 0 8px; color: #22344e; font-size: 29px; font-weight: 750; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.metric strong { display: block; margin: 3px 0 2px; color: #22344e; font-size: 23px; font-weight: 750; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
 .metric-denominator { color: #a0adbd; font-size: 16px; font-weight: 500; }
 .metric small { color: #687a92; font-size: 10px; }
-.detail-navigation { display: flex; gap: 26px; margin-bottom: 26px; border-bottom: 1px solid #dfe6f0; overflow-x: auto; }
-.detail-navigation button { display: flex; align-items: center; gap: 8px; flex: none; padding: 0 1px 15px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #78889e; font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
-.detail-navigation button.active { color: #455fdb; border-bottom-color: #455fdb; }
+.detail-navigation { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; margin-bottom: 13px; border-radius: 9px; background: #e6edf8; }
+.detail-navigation button { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: #465f85; font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.detail-navigation button.active { color: #344bb6; background: #fff; box-shadow: 0 1px 4px #24395216; }
 .detail-navigation button span { padding: 2px 6px; border-radius: 5px; background: #eef1f6; font-size: 10px; }
 .detail-navigation button.active span { background: #eaf0ff; }
-.panel-stack { display: grid; gap: 22px; }
+.panel-stack { display: grid; gap: 13px; }
 .section-kicker { display: block; margin-bottom: 8px; color: #64758d; font-size: 10px; text-transform: uppercase; letter-spacing: .09em; font-weight: 700; }
 .section-heading { display: flex; justify-content: space-between; align-items: start; gap: 20px; }
 .section-heading h3, .analysis-progress h3, .audit-section-heading h3 { margin: 0 0 8px; color: #263955; font-size: 18px; font-weight: 700; letter-spacing: -.025em; }
@@ -671,15 +786,12 @@ watch(() => route.params.id, () => {
 .document-title small { display: block; margin-top: 5px; color: #798da8; font-size: 11px; overflow-wrap: anywhere; }
 .document-counts { display: flex; gap: 15px; margin-right: 5px; color: #798da8; font-size: 11px; white-space: nowrap; }
 .document-heading > .badge { font-weight: 500; }
-.document-chevron { display: inline-block; color: #98a9c0; font-size: 15px; transition: transform .15s; }
-.document-card[open] > summary .document-chevron { transform: rotate(180deg); }
 .document-body { padding: 16px 20px 20px; border-top: 1px solid #e8edf4; background: #fbfcfe; }
 .document-context { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; color: #7b8da7; font-size: 10px; line-height: 1.5; }
 .document-purchase-review { margin-bottom: 14px; }
 .document-body > .inline-notice { margin-bottom: 12px; }
 .document-identification { margin-top: 15px; border-top: 1px solid #e6ecf4; }
 .document-identification > summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 0 0; list-style: none; cursor: pointer; color: #768da9; font-size: 11px; }
-.document-identification > summary > span { color: #9eacc0; transition: transform .15s; }
 .document-identification[open] > summary > span { transform: rotate(180deg); }
 .document-data { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin: 20px 0 0; }
 .document-data dd { margin: 6px 0 0; color: #576b88; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -706,9 +818,6 @@ watch(() => route.params.id, () => {
 .item-analysis > summary { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 10px 17px; border-top: 1px solid #edf1f6; color: #748aa8; background: #fcfdff; font-size: 10px; font-weight: 400; list-style: none; cursor: pointer; }
 .item-analysis > summary:hover { background: #f6f9fe; color: #607bb7; }
 .item-analysis > summary span { color: #9aabc2; }
-.analysis-toggle { display: inline-block; transition: transform .15s; }
-.analysis-toggle::before { content: '⌄'; font-size: 13px; }
-.item-analysis[open] > summary .analysis-toggle { transform: rotate(180deg); }
 .document-heading:focus-visible, .item-analysis > summary:focus-visible, .document-identification > summary:focus-visible { outline: 2px solid #5973db; outline-offset: -3px; }
 .item-analysis-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; padding: 20px; border-top: 1px solid #ecf1f8; }
 .item-analysis-block { min-width: 0; }
@@ -782,14 +891,13 @@ watch(() => route.params.id, () => {
 .batch-detail :deep(.questions-body p) { color: #7d8ea6; font-size: 12px; line-height: 1.65; }
 .batch-detail :deep(.questions-body p.form-error) { color: #8d241d; }
 .batch-detail :deep(.questions-body p.form-success) { color: #1c6549; }
-@media (max-width: 1150px) { .metric { padding: 16px; } .metric-caption { font-size: 10px; } .filter-field > span { display: none; } }
+@media (max-width: 1150px) { .metric-caption { font-size: 10px; } .filter-field > span { display: none; } }
 @media (max-width: 1100px) { .batch-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 900px) { .batch-header { align-items: start; } .batch-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .item-analysis-grid { grid-template-columns: 1fr; } }
 @media (max-width: 650px) {
   .batch-header, .analysis-progress, .pending-context, .pending-actions, .complete-state { flex-direction: column; align-items: stretch; }
   .header-actions { justify-items: start; }
   .batch-metrics { gap: 10px; } .metric strong { font-size: 26px; } .metric small { font-size: 9px; }
-  .detail-navigation { gap: 20px; }
   .section-heading { flex-wrap: wrap; }
   .document-toolbar { flex-direction: column; align-items: stretch; gap: 8px; }
   .filter-field select { width: 100%; }
@@ -805,7 +913,6 @@ watch(() => route.params.id, () => {
   .consolidation-area :deep(.section-stack > div.card) { flex-direction: column; align-items: stretch; gap: 12px; }
 }
 @media (max-width: 1150px) { .document-counts { gap: 10px; font-size: 10px; } }
-@media (prefers-reduced-motion: reduce) { .document-chevron, .analysis-toggle, .document-identification > summary > span { transition: none; } }
 .review-controls { padding: 22px 24px; }
 .review-tabs { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 22px; }
 .review-tabs button { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 12px 18px; border: 1px solid #dce3ef; border-radius: 10px; background: #f8fafd; color: #52647f; cursor: pointer; font: inherit; font-size: 13px; }
@@ -822,5 +929,10 @@ watch(() => route.params.id, () => {
 .pending-context > div:first-child { min-width: 0; }
 .review-navigation { width: min(330px, 42%); }
 @media (max-width: 800px) { .review-navigation { width: 100%; } .review-tabs button { width: 100%; justify-content: space-between; } }
-.review-navigation select, .review-reason-filter select { appearance: auto; padding-right: 28px; cursor: pointer; }
+.batch-detail :deep(select) { appearance: none; cursor: pointer; }
+.batch-detail :deep(.select-field select) { appearance: base-select; }
+.batch-detail :deep(summary) { list-style: none; }
+.batch-detail :deep(summary::-webkit-details-marker) { display: none; }
+.batch-detail :deep(summary:hover) { text-decoration: underline; }
+
 </style>

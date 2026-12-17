@@ -4,7 +4,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import type { CompanySummary, DashboardBatchSummary, DashboardCounts } from '@motor/contracts'
 import AppIcon from '../../components/ui/AppIcon.vue'
-import bannerUrl from '../../assets/companies-banner.webp'
+import PavilionSelect from '../../components/ui/PavilionSelect.vue'
 import { RendererErrorMessage } from '../../concerns/ipc/error-messages'
 import { useBatchesStore } from '../../stores/batches'
 import { useWorkspaceStore } from '../../stores/workspace'
@@ -26,6 +26,7 @@ const saving = ref(false)
 const search = ref('')
 const statusFilter = ref('all')
 const stateFilter = ref('')
+const previewCompanyId = ref('')
 const legalName = ref('')
 const tradeName = ref('')
 const cnpj = ref('')
@@ -39,6 +40,7 @@ const lotsSection = ref<HTMLElement | null>(null)
 const states = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO']
 
 function message(cause: unknown, fallback: string): string { return cause instanceof Error ? cause.message : fallback }
+function searchText(value: string): string { return value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR') }
 function displayName(company: CompanySummary): string { return company.tradeName || company.legalName }
 function initials(company: CompanySummary): string { return displayName(company).trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toLocaleUpperCase('pt-BR') }
 function formatCnpj(value: string): string { return value.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') }
@@ -64,16 +66,36 @@ function hasAttention(id: string): boolean { return attentionItems(id) + company
 function count(value: number): string { return activityReady.value ? value.toLocaleString('pt-BR') : '—' }
 const activeCount = computed(() => workspace.value.companies.filter(company => company.active).length)
 const attentionCompanies = computed(() => workspace.value.companies.filter(company => hasAttention(company.id)).length)
-const availableStates = computed(() => [...new Set(workspace.value.companies.map(company => company.state))].sort())
+const stateOptions = computed(() => [
+  { value: '', label: 'Todos os estados' },
+  ...[...new Set(workspace.value.companies.map(company => company.state))].sort().map(state => ({ value: state, label: state })),
+])
+const statusOptions = [
+  { value: 'all', label: 'Todas as situações' },
+  { value: 'active', label: 'Ativas' },
+  { value: 'attention', label: 'A conferir' },
+  { value: 'inactive', label: 'Inativas' },
+]
+const hasFilters = computed(() => Boolean(search.value || stateFilter.value || statusFilter.value !== 'all'))
+const metrics = computed(() => [
+  { value: 'active', label: 'Empresas ativas', icon: 'companies', count: activeCount.value },
+  { value: 'attention', label: 'A conferir', icon: 'search', count: activityReady.value ? attentionCompanies.value : undefined },
+  { value: 'inactive', label: 'Empresas inativas', icon: 'archive', count: workspace.value.companies.length - activeCount.value },
+])
+function clearFilters(): void { search.value = ''; statusFilter.value = 'all'; stateFilter.value = '' }
 const visibleCompanies = computed(() => {
-  const query = search.value.trim().toLocaleLowerCase('pt-BR')
+  const query = searchText(search.value.trim())
   const numeric = /^[\d.\/\-\s]+$/.test(query) ? query.replace(/\D/g, '') : ''
   return workspace.value.companies.filter(company => {
-    const matchesName = [company.legalName, company.tradeName, company.cnpj].some(value => value?.toLocaleLowerCase('pt-BR').includes(query))
+    const matchesName = [company.legalName, company.tradeName, company.cnpj].some(value => value && searchText(value).includes(query))
     const matchesCnpj = numeric.length > 0 && company.cnpj.replace(/\D/g, '').includes(numeric)
-    return (!query || matchesName || matchesCnpj) && (statusFilter.value === 'all' || company.active === (statusFilter.value === 'active')) && (!stateFilter.value || company.state === stateFilter.value)
+    const matchesStatus = statusFilter.value === 'all'
+      || (statusFilter.value === 'attention' ? hasAttention(company.id) : company.active === (statusFilter.value === 'active'))
+    return (!query || matchesName || matchesCnpj) && matchesStatus && (!stateFilter.value || company.state === stateFilter.value)
   }).slice().sort((a, b) => Number(b.active) - Number(a.active) || displayName(a).localeCompare(displayName(b), 'pt-BR'))
 })
+const previewCompany = computed(() => visibleCompanies.value.find(company => company.id === previewCompanyId.value) ?? visibleCompanies.value[0])
+const previewActivity = computed(() => previewCompany.value ? companyActivity(previewCompany.value.id) : undefined)
 const selectedCompany = computed(() => workspace.value.companies.find(company => company.id === route.query.companyId))
 const screen = computed(() => {
   if (route.query.view === 'create') return 'create'
@@ -172,6 +194,7 @@ onMounted(async () => { await load(); await prepareForm() })
       <div class="cmp-heading-actions">
         <button v-if="screen === 'cards' || screen === 'company'" class="cmp-button" type="button" :disabled="loading || saving" @click="load"><AppIcon name="refresh" />Atualizar</button>
         <button v-if="screen === 'cards'" class="cmp-button" type="button" :disabled="saving" @click="navigate({ view: 'office' })"><AppIcon name="briefcase" />Escritório</button>
+        <button v-if="screen === 'cards'" class="cmp-button cmp-primary" type="button" :disabled="saving" @click="navigate({ view: 'create' })"><AppIcon name="plus" />Cadastrar empresa</button>
         <button v-if="screen === 'company' && selectedCompany" class="cmp-button" type="button" :disabled="saving" @click="navigate({ companyId: selectedCompany.id, view: 'edit' })"><AppIcon name="pencil" />Editar cadastro</button>
       </div>
     </header>
@@ -182,28 +205,69 @@ onMounted(async () => { await load(); await prepareForm() })
     <p v-if="formError" class="form-error notice" role="alert">{{ formError }} <button v-if="revisionConflict" class="cmp-link" type="button" :disabled="loading || saving" @click="reloadConflict">Recarregar cadastro</button></p>
 
     <template v-if="screen === 'cards'">
-      <section class="cmp-banner" aria-label="Gestão das empresas">
-        <img :src="bannerUrl" alt="Contadora e empresário conferindo documentos em uma reunião" width="2172" height="724" fetchpriority="high" />
-        <div class="cmp-banner-copy"><h3>Cada empresa,<br>com seu espaço.</h3><p>Cadastros, documentos e histórico organizados pelo CNPJ.</p><div class="cmp-banner-actions"><button type="button" class="cmp-button" :disabled="saving" @click="navigate({ view: 'create' })"><AppIcon name="plus" />Cadastrar empresa</button><RouterLink class="cmp-button cmp-transparent" to="/lotes/novo">Importar notas</RouterLink></div></div>
-      </section>
-      <div class="cmp-summary" aria-live="polite"><div><span>Empresas ativas</span><strong>{{ loading && !workspace.organization ? '—' : activeCount }}</strong></div><div><span>Com pontos a conferir</span><strong>{{ count(attentionCompanies) }}</strong></div><div><span>Empresas inativas</span><strong>{{ loading && !workspace.organization ? '—' : workspace.companies.length - activeCount }}</strong></div></div>
-      <div class="cmp-filters"><label class="cmp-field"><span>Buscar empresa ou CNPJ</span><span class="cmp-search"><AppIcon name="search" /><input v-model="search" type="search" placeholder="Nome, razão social ou CNPJ" /></span></label><label class="cmp-field"><span>Situação</span><select v-model="statusFilter"><option value="all">Todas</option><option value="active">Ativas</option><option value="inactive">Inativas</option></select></label><label class="cmp-field"><span>Estado</span><select v-model="stateFilter"><option value="">Todos</option><option v-for="uf in availableStates" :key="uf" :value="uf">{{ uf }}</option></select></label></div>
-      <div class="cmp-results-heading"><h3>{{ visibleCompanies.length }} empresa(s) encontrada(s)</h3><span>Sua carteira, em um só lugar</span></div>
-      <p v-if="loading && !workspace.organization" class="cmp-empty" role="status">Carregando empresas…</p>
-      <div v-else-if="!visibleCompanies.length" class="cmp-panel cmp-empty"><p>{{ workspace.companies.length ? 'Nenhuma empresa corresponde aos filtros selecionados.' : 'Cadastre a primeira empresa para organizar suas notas pelo CNPJ.' }}</p><button v-if="workspace.companies.length" class="cmp-link" type="button" @click="search = ''; statusFilter = 'all'; stateFilter = ''">Limpar filtros</button><button v-else class="cmp-button cmp-primary" type="button" @click="navigate({ view: 'create' })">Cadastrar empresa</button></div>
-      <div v-else class="cmp-card-grid">
-        <article v-for="company in visibleCompanies" :key="company.id" class="cmp-company-card">
-          <div class="cmp-card-body">
-            <div class="cmp-card-heading"><div class="cmp-avatar" :class="{ inactive: !company.active }">{{ initials(company) }}</div><div><h3>{{ displayName(company) }}</h3><small>{{ formatCnpj(company.cnpj) }}</small></div></div>
-            <div class="cmp-card-meta"><span class="cmp-badge" :class="{ inactive: !company.active }">{{ company.active ? 'Ativa' : 'Inativa' }}</span><span>{{ company.state }} · {{ company.legalName }}</span></div>
-            <div class="cmp-card-facts"><div><b>{{ count(companyActivity(company.id).counts.receivedNotes) }}</b><span>notas</span></div><div><b>{{ count(companyActivity(company.id).batches.length) }}</b><span>lotes</span></div><div><b>{{ count(attentionItems(company.id)) }}</b><span>itens a conferir</span></div></div>
-            <p class="cmp-card-status"><AppIcon :name="!company.active ? 'archive' : hasAttention(company.id) ? 'document-check' : 'check'" /><span>{{ cardStatus(company) }}</span></p>
-          </div>
-          <footer class="cmp-card-footer"><button class="cmp-button" type="button" :disabled="saving" @click="openCompany(company)">Abrir empresa</button><button class="cmp-link" type="button" :disabled="saving" @click="openCompany(company, 'lotes')">Ver lotes</button><button class="cmp-link" type="button" :disabled="saving" @click="navigate({ companyId: company.id, view: 'edit' })">Editar</button></footer>
-        </article>
+      <div class="cmp-summary" role="group" aria-label="Filtrar a carteira por situação">
+        <button v-for="metric in metrics" :key="metric.value" type="button" :disabled="metric.count === undefined" :aria-pressed="statusFilter === metric.value" @click="statusFilter = statusFilter === metric.value ? 'all' : metric.value">
+          <span class="cmp-icon"><AppIcon :name="metric.icon" /></span>
+          <span><strong>{{ (loading && !workspace.organization) || metric.count === undefined ? '—' : metric.count.toLocaleString('pt-BR') }}</strong><small>{{ metric.label }}</small></span>
+        </button>
       </div>
-      <aside class="cmp-office-panel"><div><strong>{{ workspace.organization?.name || 'Meu escritório' }}</strong><small>Escritório responsável por esta carteira</small></div><button class="cmp-link" type="button" :disabled="saving" @click="navigate({ view: 'office' })">Editar escritório</button></aside>
-      <p class="cmp-note"><AppIcon name="info" /><span>Os resumos mostram todo o histórico dos lotes. Empresas inativas mantêm seus cadastros e documentos disponíveis.</span></p>
+      <div class="cmp-filters">
+        <label class="cmp-field"><span>Busca</span><span class="cmp-search"><AppIcon name="search" /><input v-model="search" type="search" placeholder="Nome, razão social ou CNPJ" /></span></label>
+        <PavilionSelect v-model="statusFilter" label="Situação" icon="settings" :options="statusOptions" hide-indicator />
+        <PavilionSelect v-model="stateFilter" label="Estado" icon="companies" :options="stateOptions" hide-indicator />
+        <button class="cmp-button" type="button" :disabled="!hasFilters" @click="clearFilters">Limpar filtros</button>
+      </div>
+      <header class="cmp-results-heading">
+        <div><h3>Carteira de empresas</h3><p>Selecione uma empresa para consultar o cadastro e os lotes.</p></div>
+        <span role="status">{{ visibleCompanies.length }} {{ visibleCompanies.length === 1 ? 'empresa' : 'empresas' }}</span>
+      </header>
+      <p v-if="loading && !workspace.organization" class="cmp-empty" role="status">Carregando empresas…</p>
+      <div v-else-if="!previewCompany || !previewActivity" class="cmp-panel cmp-empty">
+        <p>{{ workspace.companies.length ? 'Nenhuma empresa corresponde aos filtros selecionados.' : 'Cadastre a primeira empresa para organizar suas notas pelo CNPJ.' }}</p>
+        <button v-if="workspace.companies.length" class="cmp-button" type="button" @click="clearFilters">Limpar filtros</button>
+        <button v-else class="cmp-button cmp-primary" type="button" @click="navigate({ view: 'create' })">Cadastrar empresa</button>
+      </div>
+      <div v-else class="cmp-desk">
+        <section class="cmp-queue" aria-label="Empresas da carteira">
+          <button v-for="company in visibleCompanies" :key="company.id" class="cmp-entry" type="button" :aria-pressed="company.id === previewCompany.id" @click="previewCompanyId = company.id">
+            <span class="cmp-avatar" :class="{ inactive: !company.active }" aria-hidden="true">{{ initials(company) }}</span>
+            <span class="cmp-entry-name"><strong>{{ displayName(company) }}</strong><small>{{ formatCnpj(company.cnpj) }} · {{ company.state }}</small></span>
+            <span class="cmp-entry-status">
+              <span class="cmp-badge" :class="{ inactive: !company.active }">{{ company.active ? 'Ativa' : 'Inativa' }}</span>
+              <span v-if="activityReady && hasAttention(company.id)" class="cmp-badge warning">A conferir</span>
+            </span>
+          </button>
+        </section>
+
+        <section class="cmp-panel cmp-preview" aria-label="Resumo da empresa selecionada">
+          <header class="cmp-panel-heading cmp-navy-heading" aria-live="polite">
+            <div>
+              <span class="cmp-badge" :class="{ inactive: !previewCompany.active }">{{ previewCompany.active ? 'Ativa' : 'Inativa' }}</span>
+              <h3>{{ displayName(previewCompany) }}</h3>
+              <p>{{ formatCnpj(previewCompany.cnpj) }} · {{ previewCompany.state }}</p>
+            </div>
+          </header>
+          <div class="cmp-detail-body">
+            <dl class="cmp-detail-facts">
+              <div><dt>Notas recebidas</dt><dd>{{ count(previewActivity.counts.receivedNotes) }}</dd></div>
+              <div><dt>Lotes importados</dt><dd>{{ count(previewActivity.batches.length) }}</dd></div>
+              <div><dt>Itens a conferir</dt><dd>{{ count(attentionItems(previewCompany.id)) }}</dd></div>
+            </dl>
+            <p v-if="previewCompany.tradeName" class="cmp-preview-line"><strong>Razão social</strong> {{ previewCompany.legalName }}</p>
+            <p class="cmp-preview-line"><AppIcon :name="hasAttention(previewCompany.id) ? 'search' : 'info'" />{{ cardStatus(previewCompany) }}</p>
+            <div v-if="activityReady && previewActivity.batches[0]" class="cmp-preview-recent">
+              <span>Último lote importado</span>
+              <strong>{{ previewActivity.batches[0].originalName || 'Lote sem nome' }}</strong>
+              <small>{{ dateTime(previewActivity.batches[0].receivedAt) }}</small>
+            </div>
+            <footer class="cmp-preview-actions">
+              <button class="cmp-button cmp-primary" type="button" :disabled="saving" @click="openCompany(previewCompany)">Abrir empresa</button>
+              <button class="cmp-button" type="button" :disabled="saving" @click="openCompany(previewCompany, 'lotes')">Ver lotes</button>
+              <button class="cmp-button" type="button" :disabled="saving" @click="navigate({ companyId: previewCompany.id, view: 'edit' })">Editar cadastro</button>
+            </footer>
+          </div>
+        </section>
+      </div>
     </template>
 
     <template v-else-if="screen === 'create' || screen === 'edit'">
@@ -225,7 +289,7 @@ onMounted(async () => { await load(); await prepareForm() })
 
     <template v-else-if="screen === 'company' && selectedCompany">
       <button class="cmp-link cmp-back" type="button" :disabled="saving" @click="navigate()">Todas as empresas</button>
-      <section class="cmp-panel"><header class="cmp-panel-heading"><div><h3>{{ selectedCompany.legalName }}</h3><p>{{ formatCnpj(selectedCompany.cnpj) }} · {{ selectedCompany.state }}</p></div><span class="cmp-badge" :class="{ inactive: !selectedCompany.active }">{{ selectedCompany.active ? 'Ativa' : 'Inativa' }}</span></header><div class="cmp-detail-body"><div class="cmp-detail-facts"><div><b>{{ count(selectedActivity.counts.receivedNotes) }}</b><span>notas recebidas</span></div><div><b>{{ count(selectedActivity.batches.length) }}</b><span>lotes</span></div><div><b>{{ count(attentionItems(selectedCompany.id)) }}</b><span>itens a conferir</span></div></div><template v-if="activityReady"><div class="cmp-progress-label"><span>Notas calculadas</span><span>{{ selectedActivity.counts.calculatedNotes }} de {{ selectedActivity.counts.receivedNotes }}</span></div><div class="cmp-progress" role="progressbar" aria-label="Percentual de notas calculadas" :aria-valuenow="selectedPercent" aria-valuemin="0" aria-valuemax="100"><span :style="{ width: `${selectedPercent}%` }"></span></div><p class="cmp-note"><AppIcon name="info" /><span>{{ selectedActivity.counts.excludedNotes }} nota(s) sem itens com CFOP elegível · {{ selectedActivity.counts.blockedNotes }} fora dos totais · {{ selectedActivity.counts.reviewNotes }} em revisão documental. Cálculos e pendências referem-se às memórias salvas.</span></p></template></div></section>
+      <section class="cmp-panel"><header class="cmp-panel-heading cmp-navy-heading"><div><h3>{{ selectedCompany.legalName }}</h3><p>{{ formatCnpj(selectedCompany.cnpj) }} · {{ selectedCompany.state }}</p></div><span class="cmp-badge" :class="{ inactive: !selectedCompany.active }">{{ selectedCompany.active ? 'Ativa' : 'Inativa' }}</span></header><div class="cmp-detail-body"><dl class="cmp-detail-facts"><div><dt>Notas recebidas</dt><dd>{{ count(selectedActivity.counts.receivedNotes) }}</dd></div><div><dt>Lotes importados</dt><dd>{{ count(selectedActivity.batches.length) }}</dd></div><div><dt>Itens a conferir</dt><dd>{{ count(attentionItems(selectedCompany.id)) }}</dd></div></dl><template v-if="activityReady"><div class="cmp-progress-label"><span>Notas calculadas</span><span>{{ selectedActivity.counts.calculatedNotes }} de {{ selectedActivity.counts.receivedNotes }}</span></div><div class="cmp-progress" role="progressbar" aria-label="Percentual de notas calculadas" :aria-valuenow="selectedPercent" aria-valuemin="0" aria-valuemax="100"><span :style="{ width: `${selectedPercent}%` }"></span></div><p class="cmp-note"><AppIcon name="info" /><span>{{ selectedActivity.counts.excludedNotes }} nota(s) sem itens com CFOP elegível · {{ selectedActivity.counts.blockedNotes }} fora dos totais · {{ selectedActivity.counts.reviewNotes }} em revisão documental. Cálculos e pendências referem-se às memórias salvas.</span></p></template></div></section>
       <div class="cmp-detail-grid">
         <section class="cmp-panel"><header class="cmp-panel-heading"><h3>Dados cadastrais</h3></header><dl class="cmp-data-list"><div><dt>Razão social</dt><dd>{{ selectedCompany.legalName }}</dd></div><div><dt>Nome fantasia</dt><dd>{{ selectedCompany.tradeName || 'Não informado' }}</dd></div><div><dt>CNPJ</dt><dd>{{ formatCnpj(selectedCompany.cnpj) }}</dd></div><div><dt>UF e situação</dt><dd>{{ selectedCompany.state }} · {{ selectedCompany.active ? 'Ativa' : 'Inativa' }}</dd></div></dl><footer class="cmp-panel-actions"><button class="cmp-link" type="button" :disabled="saving || loading" @click="changeCompanyStatus(selectedCompany)">{{ saving ? 'Salvando…' : selectedCompany.active ? 'Inativar empresa' : 'Reativar empresa' }}</button></footer></section>
         <section ref="lotsSection" class="cmp-panel cmp-company-lots"><header class="cmp-panel-heading"><div><h3>Histórico desta empresa</h3><p>Contagens da empresa em cada lote</p></div><RouterLink v-if="selectedCompany.active" class="cmp-link" :to="{ path: '/lotes/novo', query: { companyCnpj: selectedCompany.cnpj } }">Importar notas</RouterLink></header><p v-if="!activityReady" class="cmp-empty">O histórico não está disponível. Use Atualizar para consultar novamente.</p><p v-else-if="!selectedActivity.batches.length" class="cmp-empty">Nenhum lote importado para esta empresa.</p><div v-else class="cmp-lots-list"><article v-for="batch in selectedActivity.batches" :key="batch.id" class="cmp-lot"><strong>{{ batch.originalName || 'Lote sem nome' }}</strong><small>{{ dateTime(batch.receivedAt) }} · {{ batchCounts(batch).receivedNotes }} nota(s) · {{ batchCounts(batch).calculatedNotes }} calculada(s)</small><div class="cmp-lot-actions"><span class="cmp-badge" :class="{ warning: batchCounts(batch).pendingItems + batchCounts(batch).divergentItems + batchCounts(batch).reviewNotes > 0 }">{{ batchCounts(batch).pendingItems + batchCounts(batch).divergentItems }} item(ns) a conferir<template v-if="batchCounts(batch).reviewNotes"> · {{ batchCounts(batch).reviewNotes }} nota(s) em revisão</template></span><RouterLink class="cmp-link" :to="batchRoute(batch)">Abrir lote</RouterLink></div></article></div></section>
@@ -239,64 +303,65 @@ onMounted(async () => { await load(); await prepareForm() })
 
 <style scoped>
 .companies-view { max-width: 1180px; margin: 0 auto; }
-.cmp-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 23px; flex-wrap: wrap; }
+.cmp-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 17px; flex-wrap: wrap; }
 .cmp-heading h2 { margin: 7px 0 0; color: #17233a; font-size: 26px; line-height: 1.2; font-weight: 650; letter-spacing: -.04em; overflow-wrap: anywhere; }
 .cmp-heading-actions, .cmp-form-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
 .cmp-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid #e1e7f0; background: #fff; color: #3f5274; border-radius: 9px; padding: 10px 13px; font-size: 12px; font-weight: 550; min-height: 40px; text-decoration: none; cursor: pointer; }
 .cmp-button:hover:not(:disabled) { background: #f7f9ff; }
 .cmp-button:disabled, .cmp-link:disabled { opacity: .55; cursor: default; }
 .cmp-button.cmp-primary { background: #455fdb; border-color: #455fdb; color: #fff; box-shadow: 0 4px 10px #455fdb1a; }
+.cmp-button.cmp-primary:hover:not(:disabled) { background: #354fca; border-color: #354fca; }
 .cmp-link { display: inline-flex; align-items: center; border: 0; padding: 0; background: transparent; color: #455fdb; font-size: 12px; font-weight: 500; text-decoration: none; cursor: pointer; }
 .cmp-link:hover:not(:disabled) { text-decoration: underline; }
-.cmp-banner { position: relative; isolation: isolate; overflow: hidden; border-radius: 16px; background: #111c2e; min-height: 214px; margin-bottom: 22px; }
-.cmp-banner img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center top; z-index: -2; }
-.cmp-banner::after { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg,#111c2ef0,#111c2ed6 29%,#111c2e44 58%,#111c2e00 80%); }
-.cmp-banner-copy { max-width: 405px; padding: 28px 30px; color: #fff; }
-.cmp-banner h3 { color: #fff; margin: 0 0 12px; font-size: 29px; font-weight: 650; line-height: 1.17; letter-spacing: -.035em; }
-.cmp-banner p { margin: 0 0 20px; font-size: 13px; color: #e3eaf7; line-height: 1.6; max-width: 285px; }
-.cmp-banner-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.cmp-banner .cmp-button { background: #fff; color: #263d9e; border-color: #fff; }
-.cmp-banner .cmp-button.cmp-transparent { color: #fff; background: #17233a66; border-color: #bdc9e65c; }
-.cmp-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); border: 1px solid #e1e7f0; border-radius: 16px; padding: 19px 0; background: #fff; margin-bottom: 23px; }
-.cmp-summary > div { padding: 0 22px; border-right: 1px solid #e7ecf4; }
-.cmp-summary > div:last-child { border: 0; }
-.cmp-summary span { font-size: 12px; color: #6a788d; display: block; }
-.cmp-summary strong { font-size: 29px; color: #243759; display: block; font-weight: 650; line-height: 1.25; letter-spacing: -.035em; margin-top: 8px; font-variant-numeric: tabular-nums; }
-.cmp-filters { display: grid; grid-template-columns: minmax(0,1fr) 145px 110px; gap: 14px; margin-bottom: 20px; }
+.cmp-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin-bottom: 14px; }
+.cmp-summary button { display: flex; align-items: center; gap: 9px; padding: 10px; min-width: 0; border: 1px solid #dce5f2; border-radius: 11px; background: #fff; text-align: left; color: #263e64; cursor: pointer; }
+.cmp-summary button:hover:not(:disabled) { background: #f5f8ff; }
+.cmp-summary button[aria-pressed="true"] { background: #eaf0ff; border-color: #a9baea; }
+.cmp-summary button:disabled { cursor: default; }
+.cmp-icon, .cmp-avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; flex: none; background: #eaf0fc; color: #4057ba; }
+.cmp-summary strong { display: block; color: #24395e; font-size: 22px; font-variant-numeric: tabular-nums; line-height: 1.1; letter-spacing: -.03em; }
+.cmp-summary small { display: block; margin-top: 2px; color: #526987; font-size: 11px; }
+.cmp-filters { display: grid; grid-template-columns: minmax(0,1.45fr) minmax(0,.85fr) minmax(0,.8fr) auto; align-items: end; gap: 9px; margin-bottom: 16px; }
+.cmp-filters .cmp-button { min-height: 45px; }
 .cmp-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; color: #6a788d; font-size: 12px; }
 .cmp-field input, .cmp-field select { font-size: 13px; width: 100%; min-width: 0; }
 .cmp-field small { color: #6a788d; font-size: 11px; line-height: 1.7; }
 .cmp-field input[readonly] { background: #f2f5fa; color: #6a788d; }
-.cmp-search { display: block; position: relative; }
-.cmp-search .app-icon { position: absolute; left: 12px; top: 13px; color: #76849a; }
-.cmp-search input { padding-left: 37px; }
-.cmp-results-heading { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin: 24px 0 15px; }
-.cmp-results-heading h3 { margin: 0; font-size: 14px; font-weight: 600; color: #243759; }
-.cmp-results-heading > span { font-size: 11px; color: #6a788d; }
-.cmp-card-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
-.cmp-company-card { display: flex; flex-direction: column; min-width: 0; border: 1px solid #e1e7f0; border-radius: 16px; background: #fff; box-shadow: 0 5px 18px #233a6205; overflow: hidden; }
-.cmp-card-body { padding: 20px 20px 17px; flex: 1; }
-.cmp-card-heading { display: flex; align-items: flex-start; gap: 11px; margin-bottom: 16px; }
-.cmp-avatar { display: grid; place-items: center; width: 38px; height: 40px; border-radius: 10px; flex-shrink: 0; color: #455fdb; background: #edf1ff; font-size: 12px; font-weight: 600; }
-.cmp-avatar.inactive { color: #738095; background: #eff2f7; }
-.cmp-card-heading h3 { margin: 0; font-size: 15px; font-weight: 600; color: #243759; overflow-wrap: anywhere; letter-spacing: -.02em; }
-.cmp-card-heading small { color: #6a788d; font-size: 12px; display: block; margin-top: 5px; overflow-wrap: anywhere; }
-.cmp-badge { display: inline-flex; gap: 5px; align-items: center; border-radius: 5px; font-size: 11px; padding: 4px 7px; background: #eaf6f0; color: #23745c; width: fit-content; }
+.cmp-search { display: flex; align-items: center; gap: 8px; padding: 0 9px; border: 1px solid #cedaee; border-radius: 10px; background: white; }
+.cmp-search .app-icon { color: #4864a0; width: 16px; height: 16px; }
+.cmp-search input { min-height: 43px; border: 0; padding: 0; background: transparent; }
+.cmp-search input:focus { outline: 0; }
+.cmp-search:focus-within { outline: 2px solid #536edc; outline-offset: 2px; border-color: #536edc; }
+.cmp-results-heading { display: flex; justify-content: space-between; gap: 12px; align-items: end; margin-bottom: 10px; }
+.cmp-results-heading h3 { margin: 0; font-size: 16px; font-weight: 700; color: #243759; }
+.cmp-results-heading p { margin: 4px 0 0; font-size: 12px; color: #536986; }
+.cmp-results-heading > span { font-size: 12px; color: #536986; white-space: nowrap; }
+.cmp-desk { display: grid; grid-template-columns: minmax(0,1.12fr) minmax(270px,1fr); align-items: start; gap: 13px; }
+.cmp-queue { display: grid; align-content: start; gap: 3px; max-height: 470px; overflow: auto; padding: 6px; border: 1px solid #dae4f1; border-radius: 14px; background: white; box-shadow: 0 4px 13px #20386209; }
+.cmp-entry { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; padding: 9px; background: transparent; color: #263e64; text-align: left; border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
+.cmp-entry:hover { background: #f4f7ff; }
+.cmp-entry[aria-pressed="true"] { background: #eaf0ff; border-color: #b0bfe9; }
+.cmp-entry-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cmp-entry-name strong { display: block; font-size: 13px; }
+.cmp-entry-name small { display: block; color: #526987; font-size: 11px; margin-top: 3px; }
+.cmp-entry-status { display: flex; flex-wrap: wrap; justify-content: end; gap: 4px; max-width: 40%; }
+.cmp-avatar { font-size: 11px; font-weight: 750; }
+.cmp-avatar.inactive { color: #65758c; background: #eff2f7; }
+.cmp-badge { display: inline-flex; gap: 5px; align-items: center; border-radius: 6px; font-size: 10px; font-weight: 650; padding: 4px 7px; background: #eaf6f0; color: #23745c; width: fit-content; }
 .cmp-badge::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
 .cmp-badge.inactive { background: #eff2f7; color: #65758c; }
 .cmp-badge.warning { background: #fff4df; color: #8b5b17; }
-.cmp-card-meta { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; font-size: 11px; color: #6a788d; margin-bottom: 16px; }
-.cmp-card-meta > span:last-child { overflow-wrap: anywhere; }
-.cmp-card-facts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 9px; padding: 14px 0; border-top: 1px solid #edf0f6; border-bottom: 1px solid #edf0f6; }
-.cmp-card-facts b { display: block; font-size: 21px; font-weight: 600; letter-spacing: -.025em; color: #2b3e60; font-variant-numeric: tabular-nums; }
-.cmp-card-facts span { display: block; color: #6a788d; font-size: 11px; margin-top: 3px; }
-.cmp-card-status { min-height: 40px; display: flex; align-items: center; gap: 7px; margin: 13px 0 0; font-size: 11px; color: #6a788d; line-height: 1.6; }
-.cmp-card-status .app-icon { width: 15px; height: 15px; }
-.cmp-card-footer { padding: 13px 20px; border-top: 1px solid #e8edf4; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #fcfdff; }
-.cmp-card-footer .cmp-button { padding: 7px 10px; font-size: 12px; min-height: 35px; }
-.cmp-office-panel { margin-top: 18px; padding: 18px 20px; display: flex; align-items: center; justify-content: space-between; gap: 14px; border: 1px solid #e1e7f0; background: #fff; border-radius: 16px; }
-.cmp-office-panel strong { display: block; font-size: 13px; color: #384a68; font-weight: 550; }
-.cmp-office-panel small { display: block; color: #6a788d; font-size: 11px; margin-top: 5px; }
+.cmp-panel .cmp-navy-heading { color: #f4f7ff; border: 0; background: linear-gradient(120deg,#152846,#263e74); }
+.cmp-navy-heading .cmp-badge { margin-bottom: 6px; }
+.cmp-panel-heading.cmp-navy-heading h3 { color: #f4f7ff; font-size: 17px; }
+.cmp-panel-heading.cmp-navy-heading p { color: #d7e2fb; }
+.cmp-preview-line { display: flex; align-items: start; gap: 6px; color: #506584; font-size: 12px; margin: 0 0 9px; overflow-wrap: anywhere; }
+.cmp-preview-line .app-icon { width: 14px; height: 14px; }
+.cmp-preview-recent { display: grid; gap: 2px; padding: 9px 0; border-top: 1px solid #e7edf7; overflow-wrap: anywhere; }
+.cmp-preview-recent span, .cmp-preview-recent small { color: #526987; font-size: 11px; }
+.cmp-preview-recent strong { color: #263e64; font-size: 12px; }
+.cmp-preview-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 6px; }
+.cmp-summary button:focus-visible, .cmp-entry:focus-visible, .cmp-button:focus-visible, .cmp-link:focus-visible { outline: 2px solid #5973db; outline-offset: -2px; }
 .cmp-note { display: flex; gap: 8px; color: #76849a; font-size: 11px; line-height: 1.7; margin: 21px 0 0; }
 .cmp-note .app-icon { width: 15px; height: 15px; margin-top: 2px; }
 .cmp-panel { background: white; border: 1px solid #e1e7f0; border-radius: 16px; overflow: hidden; min-width: 0; }
@@ -308,10 +373,11 @@ onMounted(async () => { await load(); await prepareForm() })
 .cmp-form fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 19px; min-width: 0; }
 .cmp-form-two { display: grid; grid-template-columns: minmax(0,1fr) 120px; gap: 16px; }
 .cmp-form-actions { margin-top: 6px; }
-.cmp-detail-body { padding: 23px 22px; }
-.cmp-detail-facts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; padding-bottom: 24px; }
-.cmp-detail-facts b { display: block; font-size: 26px; font-weight: 600; color: #243759; }
-.cmp-detail-facts span { display: block; color: #6a788d; font-size: 12px; margin-top: 4px; }
+.cmp-detail-body { padding: 14px; }
+.cmp-detail-facts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; margin: 0 0 12px; }
+.cmp-detail-facts > div { padding: 8px; border-radius: 8px; background: #eef3fd; }
+.cmp-detail-facts dt { color: #526987; font-size: 11px; }
+.cmp-detail-facts dd { margin: 3px 0 0; color: #263d62; font-size: 22px; font-weight: 750; font-variant-numeric: tabular-nums; }
 .cmp-progress { height: 6px; border-radius: 8px; background: #e9edf6; overflow: hidden; margin: 10px 0; }
 .cmp-progress span { display: block; height: 100%; background: #455fdb; border-radius: 8px; }
 .cmp-progress-label { display: flex; justify-content: space-between; gap: 10px; color: #6a788d; font-size: 12px; }
@@ -330,36 +396,28 @@ onMounted(async () => { await load(); await prepareForm() })
 .cmp-empty { padding: 30px 22px; color: #6a788d; font-size: 13px; line-height: 1.7; }
 .cmp-empty p { margin-top: 0; }
 .cmp-warning { padding: 12px 15px; border-radius: 9px; color: #8b5b17; background: #fff4df; font-size: 13px; line-height: 1.6; }
-@media (max-width: 1150px) {
-  .cmp-filters { grid-template-columns: minmax(0,1fr) 125px 95px; }
-  .cmp-card-body { padding: 18px 16px 15px; }
-  .cmp-card-footer { padding: 12px 16px; flex-wrap: wrap; }
+@media (max-width: 1000px) {
   .cmp-detail-grid { grid-template-columns: 1fr; }
 }
-@media (max-width: 1000px) and (min-width: 901px) { .cmp-card-grid { grid-template-columns: 1fr; } }
+@media (max-width: 780px) {
+  .cmp-desk { grid-template-columns: minmax(0,1fr); }
+  .cmp-queue { max-height: 250px; }
+}
 @media (max-width: 650px) {
   .cmp-heading h2 { font-size: 24px; }
-  .cmp-banner img { opacity: .65; object-position: 62% center; }
-  .cmp-banner::after { background: linear-gradient(90deg,#111c2ef0,#111c2e8a 70%,#111c2e44); }
-  .cmp-banner-copy { padding: 25px 20px; }
-  .cmp-banner h3 { font-size: 25px; }
-  .cmp-banner p { max-width: 215px; }
-  .cmp-summary > div { padding: 0 12px; }
-  .cmp-summary strong { font-size: 25px; }
-  .cmp-summary span { font-size: 11px; }
-  .cmp-filters { grid-template-columns: 1fr 1fr; }
+  .cmp-summary { gap: 6px; }
+  .cmp-summary button { padding: 7px; }
+  .cmp-summary .cmp-icon { display: none; }
+  .cmp-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .cmp-filters > label:first-child { grid-column: 1 / -1; }
-  .cmp-card-grid { grid-template-columns: 1fr; }
-  .cmp-field input, .cmp-field select { font-size: 16px; }
-  .cmp-results-heading { flex-wrap: wrap; }
-  .cmp-office-panel, .cmp-panel-heading { flex-wrap: wrap; }
-  .cmp-form { padding: 20px; }
-  .cmp-form-two { grid-template-columns: minmax(0,1fr) 100px; }
+  .cmp-results-heading, .cmp-panel-heading { flex-wrap: wrap; }
+  .cmp-form { padding: 16px; }
+  .cmp-form-two { grid-template-columns: minmax(0,1fr) 95px; }
 }
 @media (pointer: coarse) { .cmp-button, .cmp-link { min-height: 44px; } }
 
 .companies-view > .notice { margin: 18px 0 26px; padding: 16px 20px; line-height: 1.65; border: 1px solid #c4dfd0; border-radius: 10px; }
 .cmp-form-actions { padding-top: 14px; gap: 12px; }
 
-.cmp-field select { appearance: auto; padding-right: 28px; cursor: pointer; }
+.cmp-field select { appearance: none; cursor: pointer; }
 </style>

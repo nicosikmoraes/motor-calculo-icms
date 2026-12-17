@@ -22,8 +22,8 @@ const toolsSelected = computed(() => ['/transferencia', '/backup', '/auditoria',
 
     <div class="primary-navigation"><nav aria-label="Navegação principal">
       <RouterLink to="/"><AppIcon name="dashboard" />Visão geral</RouterLink>
-      <RouterLink to="/empresas"><AppIcon name="companies" />Empresas</RouterLink>
       <RouterLink to="/lotes" :class="{ 'section-active': route.path.startsWith('/lotes/') && route.path !== '/lotes/novo' }"><AppIcon name="history" />Histórico de lotes</RouterLink>
+      <RouterLink to="/empresas"><AppIcon name="companies" />Empresas</RouterLink>
       <RouterLink to="/conferencia-mensal"><AppIcon name="calendar" />Conferência mensal</RouterLink>
       <RouterLink to="/apoio"><AppIcon name="briefcase" />Apoiar o projeto</RouterLink>
       <RouterLink v-if="auth.canSeeReceivedDonations" to="/admin/doacoes"><AppIcon name="archive" />Doações recebidas</RouterLink>
@@ -51,9 +51,16 @@ const toolsSelected = computed(() => ['/transferencia', '/backup', '/auditoria',
 .brand { display: flex; align-items: center; gap: 7px; min-height: var(--workspace-header-height); padding: 0 5px; color: #f6f9ff; font-size: 16px; font-weight: 750; letter-spacing: -.04em; text-decoration: none; }
 .brand-mark { display: block; flex: none; }
 .sidebar nav { display: grid; gap: 5px; }
-.sidebar nav a { display: flex; gap: 8px; align-items: center; padding: 9px 8px; color: #edf3ff; border: 1px solid transparent; border-radius: 8px; font-size: 12px; font-weight: 650; text-decoration: none; text-shadow: 0 1px 3px #10213f; }
-.sidebar nav a:hover { color: white; background: #304f88bd; }
-.sidebar nav a:is(.router-link-exact-active, .section-active) { color: white; border-color: #92a9de8c; background: #314f86c7; box-shadow: inset 2px 0 #a8baff; }
+.sidebar nav a { display: flex; gap: 8px; align-items: center; min-height: 38px; padding: 9px; color: #dce7f9; border-radius: 7px; font-size: 12px; font-weight: 650; text-decoration: none; text-shadow: 0 1px 3px #10213f; transition: background-color .16s ease, color .16s ease; }
+.sidebar nav a .app-icon { color: #c0d2f0; }
+.sidebar nav a:not(.router-link-exact-active, .section-active):hover { color: #fff; background-color: #e5edff14; }
+.sidebar nav a:not(.router-link-exact-active, .section-active):hover .app-icon { color: inherit; }
+.sidebar nav a:is(.router-link-exact-active, .section-active) { color: #b7f1df; background: linear-gradient(90deg,#0a1a31a8,#0a1a311a); }
+.sidebar nav a:is(.router-link-exact-active, .section-active) .app-icon { color: inherit; }
+.sidebar nav a:focus-visible { outline: 2px solid #b7f1df; outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) {
+  .sidebar nav a { transition: none; }
+}
 .sidebar-footer { margin-top: auto; padding-top: 12px; }
 .sidebar-tools { margin-bottom: 20px; border-top: 1px solid #29364c; padding-top: 11px; }
 .sidebar-tools summary { display: flex; align-items: center; gap: 10px; padding: 12px 11px; color: #b5c1d4; font-size: 13px; border-radius: 9px; cursor: pointer; }
